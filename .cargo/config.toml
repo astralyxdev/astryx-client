@@ -1,0 +1,4 @@
+# clash-lib uses a nightly-only std API (`#![feature(ip)]`); allow unstable
+# features for that one crate on the stable toolchain.
+[env]
+RUSTC_BOOTSTRAP = "clash_lib"
