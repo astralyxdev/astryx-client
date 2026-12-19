@@ -1,4 +1,4 @@
-# Your servers
+# Managing servers in Astryx
 
 Click the **Astryx logo** to open Welcome. **Recent connections** shows
 the last three distinct servers you connected to successfully. Click a
@@ -33,7 +33,7 @@ administer. You arrange the VPS and firewall access with your provider. The
 SSH address must be the public client endpoint. Subscriptions, server cards
 and background refreshes never initiate SSH.
 
-## 1. SSH access
+### 1. SSH access
 
 Use Ubuntu 22.04+ or Debian 12+ on x86-64 or arm64, with systemd, Python 3 and
 trusted CA certificates. You need the system OpenSSH client on your computer.
@@ -61,7 +61,7 @@ OpenSSH before retrying. For example, use
 the provider’s console before accepting. A changed host key blocks setup.
 Investigate the change with your provider before updating trust.
 
-## 2. Configure Xray
+### 2. Configure Xray
 
 On a new host, choose a free TCP port and a TLS 1.3 target domain (SNI)
 reachable from the VPS on port 443. Use a domain different from the public
@@ -70,7 +70,7 @@ endpoint, without a scheme, port or path. Select **Review setup**.
 If Astryx finds its own service, the management controls open instead.
 Conflicting installations block changes.
 
-## 3. Review and connect
+### 3. Review and connect
 
 Verify the SSH destination, Xray version, public port and target. Choose
 **Install Xray** to begin. The VPS checks the port and TLS certificate,
@@ -84,8 +84,9 @@ Allow the selected inbound TCP port in the VPS firewall and any cloud
 firewall. Astryx leaves firewall rules, SSH settings and DNS records alone.
 A running service confirms local startup only.
 
-Select **Connect** on the result screen or beside the server in **Manual**. Like other manual links, the client UUID and connection details are
-stored in the local plaintext `profiles.json`. Protect that file.
+Select **Connect** on the result screen or beside the server in **Manual**.
+Astryx saves the client UUID and connection details in
+[`profiles.json`](../README.md#first-connection) in plain text. Keep that file private.
 
 ## Managing and recovering
 

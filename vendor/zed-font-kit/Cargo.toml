@@ -41,22 +41,6 @@ source-fontconfig-dlopen = ["yeslogic-fontconfig-sys/dlopen"]
 name = "zed_font_kit"
 path = "src/lib.rs"
 
-[[example]]
-name = "fallback"
-path = "examples/fallback.rs"
-
-[[example]]
-name = "list-fonts"
-path = "examples/list-fonts.rs"
-
-[[example]]
-name = "match-font"
-path = "examples/match-font.rs"
-
-[[example]]
-name = "render-glyph"
-path = "examples/render-glyph.rs"
-
 [[test]]
 name = "select_font"
 path = "tests/select_font.rs"

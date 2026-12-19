@@ -1,0 +1,3 @@
+# Keep the app's own widgets visible in GitHub diffs and language statistics.
+vendor/** linguist-vendored
+vendor/gpui-kit/** linguist-vendored=false

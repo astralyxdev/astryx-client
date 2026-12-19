@@ -1,2 +1,13 @@
-/target
-/dist
+# Rust builds and release packages
+/target/
+/dist/
+
+# Local tool state
+.horn/
+.hyperpane/
+
+# OS and runtime caches
+.DS_Store
+*.dxvk-cache
+__pycache__/
+*.py[cod]

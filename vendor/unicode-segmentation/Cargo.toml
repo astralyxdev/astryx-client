@@ -27,7 +27,6 @@ include = [
     "src/**/*.rs",
     "README.md",
     "tests/**/*.rs",
-    "benches/**/*.rs",
 ]
 autolib = false
 autobins = false
@@ -60,26 +59,6 @@ path = "src/lib.rs"
 [[test]]
 name = "test"
 path = "tests/test.rs"
-
-[[bench]]
-name = "chars"
-path = "benches/chars.rs"
-harness = false
-
-[[bench]]
-name = "unicode_word_indices"
-path = "benches/unicode_word_indices.rs"
-harness = false
-
-[[bench]]
-name = "word_bounds"
-path = "benches/word_bounds.rs"
-harness = false
-
-[[bench]]
-name = "words"
-path = "benches/words.rs"
-harness = false
 
 [dev-dependencies.criterion]
 version = "0.5"

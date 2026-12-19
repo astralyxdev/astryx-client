@@ -17,6 +17,10 @@ a dependency update can otherwise select a newer registry version over a
 patch. This is not a full offline Cargo mirror. Platform bindings and
 general-purpose libraries still use Cargo's usual sources.
 
+Astryx omits the upstream examples from GPUI, Taffy and zed-font-kit, and the
+benchmarks from unicode-segmentation. When refreshing these crates, omit the
+corresponding targets from their `Cargo.toml` files too.
+
 ## Updating
 
 Keep upstream licenses and update the GPUI crates together. Reapply the
