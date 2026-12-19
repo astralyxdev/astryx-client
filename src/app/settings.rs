@@ -5,9 +5,11 @@
 use gpui::{AnyElement, ClickEvent, Context, Entity, FontWeight, Window, div, prelude::*, px};
 
 use super::rules::segmented;
-use super::{AstryxApp, CONTENT_PADDING, Source};
+use super::{AstryxApp, Source, layout};
 use crate::log;
 use crate::proxy::settings::{CoreSettings, LogLevel, Override, parse_list};
+use crate::proxy::xcore;
+use gpui_kit::controls::switch;
 use crate::theme::{self, color};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{ButtonKind, Icon, button, caption, icon, icon_text_button};
@@ -20,6 +22,10 @@ pub struct SettingsForm {
     mtu: Entity<TextInput>,
     /// Why the last typed value wasn't taken, per field.
     error: Option<(Field, String)>,
+    /// Installed Xray version (`None`: not installed or not checked yet).
+    xray_version: Option<String>,
+    xray_busy: Option<&'static str>,
+    xray_note: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -57,6 +63,9 @@ impl SettingsForm {
             fake_ip_filter: field("*.local, *.lan", settings.fake_ip_filter.join(", "), Field::FakeIpFilter, cx),
             mtu: field("1500", settings.mtu.to_string(), Field::Mtu, cx),
             error: None,
+            xray_version: None,
+            xray_busy: None,
+            xray_note: None,
         }
     }
 }
@@ -65,7 +74,55 @@ impl AstryxApp {
     pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.source = Source::Settings;
         self.check_helper(cx);
+        self.refresh_xray_version(cx);
         cx.notify();
+    }
+
+    fn refresh_xray_version(&mut self, cx: &mut Context<Self>) {
+        let task = cx.background_executor().spawn(async { xcore::installed_version() });
+        cx.spawn(async move |this, cx| {
+            let version = task.await;
+            this.update(cx, |this, cx| {
+                this.settings_form.xray_version = version;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Installs the newest Xray release (or the pinned one if none is there).
+    fn update_xray(&mut self, cx: &mut Context<Self>) {
+        if self.settings_form.xray_busy.is_some() {
+            return;
+        }
+        self.settings_form.xray_busy = Some("Checking…");
+        self.settings_form.xray_note = None;
+        cx.notify();
+        let installed = self.settings_form.xray_version.clone();
+        let task = cx.background_executor().spawn(async move {
+            let latest = xcore::latest_tag()?;
+            if installed.as_deref().is_some_and(|v| latest.trim_start_matches('v') == v) {
+                return Ok(format!("Xray {} is the latest", latest.trim_start_matches('v')));
+            }
+            xcore::install(&latest).map(|v| format!("Updated to Xray {v}. Reconnect to use it."))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.settings_form.xray_busy = None;
+                this.settings_form.xray_note = Some(match result {
+                    Ok(note) => note,
+                    Err(e) => {
+                        log::error("xray", e.clone());
+                        format!("Couldn't update: {e}")
+                    }
+                });
+                this.refresh_xray_version(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn settings_field_changed(&mut self, which: Field, cx: &mut Context<Self>) {
@@ -170,44 +227,83 @@ impl AstryxApp {
             .border_t_1()
             .border_color(color(theme::BORDER))
             .child(
-                div()
-                    .id("settings-button")
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .h(px(34.))
-                    .px(px(10.))
-                    .rounded(px(7.))
-                    .cursor_pointer()
-                    .when(selected, |item| item.bg(color(theme::RAISED)))
-                    .when(!selected, |item| item.hover(|s| s.bg(color(theme::HOVER))))
-                    .child(icon(Icon::Settings, 15.).text_color(if selected {
-                        color(theme::ACCENT)
-                    } else {
-                        color(theme::MUTED)
-                    }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_color(if selected {
-                                color(theme::TEXT)
-                            } else {
-                                color(theme::TEXT).opacity(0.72)
-                            })
-                            .child("Settings"),
-                    )
-                    .child(
-                        div()
-                            .font_family(theme::MONO)
-                            .text_size(px(10.))
-                            .text_color(color(theme::SUBTLE))
-                            .child(if self.uses_tun() { "TUN" } else { "PROXY" }),
-                    )
+                layout::sidebar_row("settings-button", Icon::Settings, selected)
+                    .child(div().flex_1().child("Settings"))
+                    .child(caption(if self.displayed_tun() { "TUN" } else { "PROXY" }))
                     .when(attention, |row| {
                         row.child(div().size(px(7.)).rounded_full().bg(dot))
                     })
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_settings(cx))),
             )
+    }
+
+    fn tint_picker(&self, app_icon: bool, cx: &mut Context<Self>) -> AnyElement {
+        let appearance = self.store.appearance;
+        let current = if app_icon { appearance.icon } else { appearance.accent };
+        let id = if app_icon { "app-icon" } else { "accent" };
+        div()
+            .flex()
+            .gap(px(6.))
+            .children(theme::Tint::ALL.into_iter().enumerate().map(|(i, tint)| {
+                let active = current == tint;
+                div()
+                    .id((id, i))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(7.))
+                    .h(px(if app_icon { 46. } else { 36. }))
+                    .px(px(10.))
+                    .border_1()
+                    .rounded(px(9.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(active, |s| s.bg(color(theme::accent()).opacity(0.06))
+                        .border_color(color(theme::accent()).opacity(0.75)))
+                    .when(!active, |s| s.border_color(color(theme::BORDER_STRONG))
+                        .cursor_pointer().hover(|s| s.bg(color(theme::HOVER))))
+                    .child(if app_icon {
+                        div().size(px(30.)).rounded(px(7.)).bg(color(theme::BACKGROUND))
+                            .flex().items_center().justify_center()
+                            .child(icon(Icon::ShieldBolt, 21.).text_color(color(tint.rgb())))
+                    } else {
+                        div().w(px(30.)).flex().justify_center().child(div().size(px(12.)).rounded_full().bg(color(tint.rgb())))
+                    })
+                    .child(tint.label())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        if active {
+                            return;
+                        }
+                        if app_icon {
+                            this.store.appearance.icon = tint;
+                            crate::platform::apply_app_icon(tint);
+                        } else {
+                            this.store.appearance.accent = tint;
+                            theme::set_accent(tint.rgb());
+                            this.tunnel.repaint(std::time::Duration::from_millis(180));
+                            window.refresh();
+                        }
+                        this.save();
+                        cx.notify();
+                    }))
+            }))
+            .into_any_element()
+    }
+
+    fn appearance_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let icon_hint = if cfg!(target_os = "macos") {
+            "Dock icon while Astryx is running."
+        } else {
+            "Window icon while Astryx is running."
+        };
+        section(
+            "Appearance",
+            "Choose the interface and app icon colours independently.",
+            vec![
+                row("Accent colour", "Buttons, selections and connection status.", self.tint_picker(false, cx)),
+                row("App icon", icon_hint, self.tint_picker(true, cx)),
+            ],
+        )
     }
 
     pub(super) fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -216,36 +312,12 @@ impl AstryxApp {
         let form = &self.settings_form;
         let error_for = |which: Field| form.error.as_ref().filter(|(f, _)| *f == which).map(|(_, e)| e.clone());
 
-        let header = div()
-            .id("settings-header")
-            .on_click(super::titlebar_double_click)
-            .flex_shrink_0()
-            .flex()
-            .items_end()
-            .gap(px(12.))
-            .px(px(CONTENT_PADDING))
-            .pt(px(24.))
-            .pb(px(20.))
-            .border_b_1()
-            .border_color(color(theme::BORDER))
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap(px(5.))
-                    .child(div().text_size(px(21.)).font_weight(FontWeight::SEMIBOLD).child("Settings"))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(color(theme::MUTED))
-                            .child("Saved as you change them. A connection picks them up when it reconnects."),
-                    ),
-            )
-            .child(
-                button("settings-reset", "Reset to defaults", ButtonKind::Secondary)
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.reset_core(window, cx))),
-            );
+        let header = layout::header(
+            "Settings",
+            "Saved automatically. Reconnect for network changes.",
+            button("settings-reset", "Reset network", ButtonKind::Secondary)
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.reset_core(window, cx))),
+        );
 
         let pending = self.settings_pending().then(|| {
             div()
@@ -255,10 +327,10 @@ impl AstryxApp {
                 .px(px(14.))
                 .py(px(10.))
                 .rounded(px(10.))
-                .bg(color(theme::ACCENT).opacity(0.08))
+                .bg(color(theme::accent()).opacity(0.08))
                 .border_1()
-                .border_color(color(theme::ACCENT).opacity(0.35))
-                .child(icon(Icon::Refresh, 14.).text_color(color(theme::ACCENT)))
+                .border_color(color(theme::accent()).opacity(0.35))
+                .child(icon(Icon::Refresh, 14.).text_color(color(theme::accent())))
                 .child(
                     div()
                         .flex_1()
@@ -273,17 +345,17 @@ impl AstryxApp {
 
         let mode = section(
             "Traffic capture",
-            "How Astryx takes traffic from your apps.",
+            "Choose which apps send traffic through Astryx.",
             vec![
                 row(
                     "Mode",
                     if tun {
-                        "TUN: every app, UDP included, through the network helper."
+                        "Route all apps, including UDP traffic."
                     } else {
-                        "System proxy: apps that follow macOS proxy settings."
+                        "Route apps that use the system proxy."
                     },
                     div()
-                        .w(px(260.))
+                        .w(px(260.)).max_w_full()
                         .child(segmented(
                             "settings-mode",
                             [("TUN", true), ("System proxy", false)]
@@ -307,11 +379,11 @@ impl AstryxApp {
 
         let local = section(
             "Local proxy",
-            "The HTTP and SOCKS5 port the core opens on this Mac.",
+            "Configure HTTP and SOCKS5 access on this computer.",
             vec![
                 field_row(
                     "Port",
-                    "Empty picks a free port each time. Set one to point other apps at it.",
+                    "Leave blank to choose a free port automatically.",
                     form.port.clone(),
                     error_for(Field::Port),
                     140.,
@@ -319,7 +391,7 @@ impl AstryxApp {
                 switch_row(
                     "allow-lan",
                     "Allow other devices",
-                    "Phones and computers on your network can use this Mac's port.",
+                    "Phones and computers on your network can use this computer's port.",
                     core.allow_lan,
                     cx.listener(|this, _: &ClickEvent, _, cx| this.update_core(|c| c.allow_lan = !c.allow_lan, cx)),
                 ),
@@ -345,7 +417,7 @@ impl AstryxApp {
                                 value: Override,
                                 set: fn(&mut CoreSettings, Override),
                                 cx: &mut Context<Self>| {
-            div().w(px(260.)).child(segmented(
+            div().w(px(260.)).max_w_full().child(segmented(
                 id,
                 [Override::Link, Override::On, Override::Off]
                     .into_iter()
@@ -363,7 +435,7 @@ impl AstryxApp {
         };
         let servers = section(
             "Servers",
-            "Applied to every server, over what its link says.",
+            "Override connection settings for all servers.",
             vec![
                 row(
                     "UDP",
@@ -384,9 +456,41 @@ impl AstryxApp {
             ],
         );
 
+        let xray_about: String = match &form.xray_version {
+            Some(v) => format!("Xray {v} carries supported servers and is required for provider-defined automatic groups."),
+            None => "Required for provider-defined automatic groups. Xray downloads from GitHub on first connect.".into(),
+        };
+        let xray_button = {
+            let label = form.xray_busy.unwrap_or(if form.xray_version.is_some() { "Check for update" } else { "Download now" });
+            let b = button("xray-update", label, ButtonKind::Secondary);
+            if form.xray_busy.is_some() {
+                b.opacity(0.5).cursor_default().into_any_element()
+            } else {
+                b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.update_xray(cx))).into_any_element()
+            }
+        };
+        let core_section = section(
+            "Proxy core",
+            "Clash handles TUN, DNS and traffic rules. Xray handles supported connections.",
+            vec![
+                switch_row_owned(
+                    "use-xray",
+                    "Use Xray for servers",
+                    xray_about,
+                    core.use_xray,
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.update_core(|c| c.use_xray = !c.use_xray, cx)),
+                ),
+                row_owned(
+                    "Xray version",
+                    form.xray_note.clone().unwrap_or_else(|| format!("Astryx installs the official release ({}) from github.com/XTLS/Xray-core and checks its SHA-256.", xcore::PINNED)),
+                    xray_button,
+                ),
+            ],
+        );
+
         let dns = section(
             "DNS and TUN",
-            "Used while TUN is on: the core answers every app's DNS.",
+            "Configure name resolution and packet size in TUN mode.",
             vec![
                 field_row(
                     "DNS servers",
@@ -414,7 +518,7 @@ impl AstryxApp {
 
         let developer = section(
             "Developer",
-            "For finding out why something doesn't connect.",
+            "Inspect connection events and errors.",
             vec![
                 switch_row(
                     "dev-mode",
@@ -426,7 +530,7 @@ impl AstryxApp {
                 row(
                     "Core log level",
                     "How much the proxy core writes to the logs.",
-                    div().w(px(320.)).child(segmented(
+                    div().w(px(320.)).max_w_full().child(segmented(
                         "settings-log-level",
                         LogLevel::ALL
                             .into_iter()
@@ -453,24 +557,20 @@ impl AstryxApp {
             .flex_col()
             .child(header)
             .child(
-                div()
-                    .id("settings")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(CONTENT_PADDING))
-                    .pt(px(22.))
-                    .pb(px(CONTENT_PADDING))
+                layout::scroll_body("settings")
                     .child(
                         div()
+                            .w_full()
                             .max_w(px(760.))
                             .flex()
                             .flex_col()
-                            .gap(px(26.))
+                            .gap(px(24.))
                             .children(pending)
+                            .child(self.appearance_section(cx))
                             .child(mode)
                             .child(local)
                             .child(servers)
+                            .child(core_section)
                             .child(dns)
                             .child(developer),
                     ),
@@ -489,8 +589,8 @@ fn section(title: &'static str, about: &'static str, rows: Vec<AnyElement>) -> A
                 .flex()
                 .flex_col()
                 .gap(px(3.))
-                .child(caption(title.to_uppercase()))
-                .child(div().text_size(px(12.)).text_color(color(theme::SUBTLE)).child(about)),
+                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(layout::hint(about)),
         )
         .child(
             div()
@@ -509,17 +609,41 @@ fn section(title: &'static str, about: &'static str, rows: Vec<AnyElement>) -> A
         .into_any_element()
 }
 
+fn row_owned(title: &'static str, about: String, control: AnyElement) -> AnyElement {
+    row_inner(title, about.into(), control)
+}
+
+fn switch_row_owned(
+    id: &'static str,
+    title: &'static str,
+    about: String,
+    on: bool,
+    listener: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    row_owned(title, about, switch(id, on, listener))
+}
+
 /// A label and explanation on the left, a control on the right.
 fn row(title: &'static str, about: &'static str, control: AnyElement) -> AnyElement {
+    row_inner(title, about.into(), control)
+}
+
+/// When the window is too narrow for both side by side, the control wraps
+/// under the text (left-aligned) instead of squeezing it.
+fn row_inner(title: &'static str, about: gpui::SharedString, control: AnyElement) -> AnyElement {
     div()
         .flex()
+        .flex_wrap()
         .items_center()
-        .gap(px(20.))
+        .gap_x(px(20.))
+        .gap_y(px(10.))
         .px(px(16.))
-        .py(px(13.))
+        .py(px(14.))
         .child(
             div()
-                .flex_1()
+                .flex_grow()
+                .flex_shrink()
+                .flex_basis(px(260.))
                 .min_w_0()
                 .flex()
                 .flex_col()
@@ -533,7 +657,7 @@ fn row(title: &'static str, about: &'static str, control: AnyElement) -> AnyElem
                         .child(about),
                 ),
         )
-        .child(div().flex_shrink_0().child(control))
+        .child(div().flex_shrink_0().max_w_full().child(control))
         .into_any_element()
 }
 
@@ -549,6 +673,7 @@ fn field_row(
         about,
         div()
             .w(px(width))
+            .max_w_full()
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -567,26 +692,5 @@ fn switch_row(
     on: bool,
     listener: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
-    row(
-        title,
-        about,
-        div()
-            .id(id)
-            .w(px(38.))
-            .h(px(22.))
-            .p(px(3.))
-            .rounded_full()
-            .cursor_pointer()
-            .flex()
-            .when(on, |s| s.justify_end().bg(color(theme::ACCENT)))
-            .when(!on, |s| s.bg(color(theme::BORDER_STRONG)))
-            .child(
-                div()
-                    .size(px(16.))
-                    .rounded_full()
-                    .bg(if on { color(theme::ON_ACCENT) } else { color(theme::TEXT) }),
-            )
-            .on_click(listener)
-            .into_any_element(),
-    )
+    row(title, about, switch(id, on, listener))
 }

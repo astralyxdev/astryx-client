@@ -1,22 +1,51 @@
-use gpui::{Hsla, rgb};
+//! Re-export the palette and fonts used by the bundled UI components.
 
-pub const BACKGROUND: u32 = 0x0e0e0d;
-pub const SIDEBAR: u32 = 0x121211;
-pub const SURFACE: u32 = 0x161615;
-pub const RAISED: u32 = 0x1d1d1b;
-pub const HOVER: u32 = 0x232320;
-pub const BORDER: u32 = 0x262624;
-pub const BORDER_STRONG: u32 = 0x3a3a36;
-pub const TEXT: u32 = 0xecebe6;
-pub const MUTED: u32 = 0x8f8e87;
-pub const SUBTLE: u32 = 0x5f5e58;
-/// The one signal colour: what's selected, and the primary action.
-pub const ACCENT: u32 = 0xd2f25c;
-pub const ON_ACCENT: u32 = 0x11120c;
-pub const DANGER: u32 = 0xf2765f;
+pub use gpui_kit::theme::*;
 
-pub const MONO: &str = "Menlo";
+use serde::{Deserialize, Serialize};
 
-pub fn color(hex: u32) -> Hsla {
-    rgb(hex).into()
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tint {
+    Lime,
+    White,
+    #[default]
+    #[serde(other)]
+    Green,
+}
+
+impl Tint {
+    pub const ALL: [Self; 3] = [Self::Green, Self::Lime, Self::White];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Green => "Toxic green",
+            Self::Lime => "Lime",
+            Self::White => "White",
+        }
+    }
+
+    pub fn rgb(self) -> u32 {
+        match self {
+            Self::Green => TOXIC_GREEN,
+            Self::Lime => 0xcef568,
+            Self::White => 0xffffff,
+        }
+    }
+
+    pub fn icon_png(self) -> &'static [u8] {
+        match self {
+            Self::Green => include_bytes!("../assets/logo/logo-512.png"),
+            Self::Lime => include_bytes!("../assets/logo/lime-512.png"),
+            Self::White => include_bytes!("../assets/logo/white-512.png"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Appearance {
+    pub accent: Tint,
+    pub icon: Tint,
+    pub grid: bool,
 }

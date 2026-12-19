@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Focusable, Image, ImageFormat, MouseButton, MouseDownEvent, Window, anchored,
+    AnyElement, ClickEvent, Context, Focusable, Image, MouseButton, MouseDownEvent, Window, anchored,
     deferred, div, img, prelude::*, px,
 };
 
@@ -111,7 +111,7 @@ impl AstryxApp {
             .bg(color(theme::BACKGROUND))
             .border_1()
             .border_color(if editor.picker_open {
-                color(theme::ACCENT).opacity(0.7)
+                color(theme::accent()).opacity(0.7)
             } else {
                 color(theme::BORDER)
             })
@@ -157,7 +157,7 @@ impl AstryxApp {
                             .when(added, |name| name.text_color(color(theme::MUTED)))
                             .child(app.name.clone()),
                     )
-                    .when(added, |row| row.child(icon(Icon::Check, 13.).text_color(color(theme::ACCENT))))
+                    .when(added, |row| row.child(icon(Icon::Check, 13.).text_color(color(theme::accent()))))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if !added {
                             this.add_value(&path, cx);
@@ -229,7 +229,7 @@ impl AstryxApp {
 
 #[cfg(target_os = "macos")]
 fn app_icon_image(path: &str) -> Option<Arc<Image>> {
-    crate::apps::icon_png(path, 32.).map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png)))
+    crate::apps::icon_png(path, 32.).map(|png| Arc::new(Image::from_bytes(gpui::ImageFormat::Png, png)))
 }
 
 #[cfg(not(target_os = "macos"))]

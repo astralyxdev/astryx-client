@@ -7,7 +7,7 @@ use std::time::Duration;
 use gpui::{AnyElement, ClickEvent, Context, Entity, FontWeight, Hsla, Window, div, prelude::*, px};
 use serde_json::Value;
 
-use super::AstryxApp;
+use super::{AstryxApp, layout};
 use super::tools::lookup;
 use crate::log;
 use crate::theme::{self, color};
@@ -135,7 +135,7 @@ impl AstryxApp {
         let busy = state.checking.is_some();
         let quick = |id: &'static str, label: String, glyph: Icon, target: Option<Target>, cx: &mut Context<Self>| {
             let enabled = target.is_some() && !busy;
-            let button = icon_text_button(id, glyph, label, ButtonKind::Secondary);
+            let button = icon_text_button(id, glyph, label, ButtonKind::Secondary).max_w_full().truncate();
             match target {
                 Some(target) if enabled => button
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.check_blocked(target.clone(), cx)))
@@ -164,25 +164,11 @@ impl AstryxApp {
             ),
         ];
 
-        let header = div()
-            .id("block-check-header")
-            .on_click(super::titlebar_double_click)
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .px(px(super::CONTENT_PADDING))
-            .pt(px(24.))
-            .pb(px(20.))
-            .border_b_1()
-            .border_color(color(theme::BORDER))
-            .child(div().text_size(px(21.)).font_weight(FontWeight::SEMIBOLD).child("Block checker"))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(color(theme::MUTED))
-                    .child("Is a domain or IP on Russia's blocklists? Checked with cheburcheck.ru."),
-            );
+        let header = layout::header(
+            "Block checker",
+            "Check a domain or IP against Russian blocklists with cheburcheck.ru.",
+            div(),
+        );
 
         let result = match (&state.checking, &state.result) {
             (Some(what), _) => div()
@@ -214,14 +200,7 @@ impl AstryxApp {
             .flex_col()
             .child(header)
             .child(
-                div()
-                    .id("block-check")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(super::CONTENT_PADDING))
-                    .pt(px(22.))
-                    .pb(px(super::CONTENT_PADDING))
+                layout::scroll_body("block-check")
                     .flex()
                     .flex_col()
                     .gap(px(16.))
@@ -254,7 +233,7 @@ fn render_verdict(asked: &str, value: &Value) -> AnyElement {
     let blocked = value.get("blocked").and_then(Value::as_bool).unwrap_or(false);
     let target = value.get("target").and_then(Value::as_str).unwrap_or(asked);
     let kind = value.get("target_type").and_then(Value::as_str).unwrap_or_default();
-    let tint: Hsla = if blocked { color(theme::DANGER) } else { color(theme::ACCENT) };
+    let tint: Hsla = if blocked { color(theme::DANGER) } else { color(theme::accent()) };
 
     let mut facts: Vec<(&str, String)> = Vec::new();
     let list = |key: &str| -> Option<String> {

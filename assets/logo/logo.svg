@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Astryx: a white shield, connected (bolt), on black. macOS icon grid:
+       an 824 px rounded square centred on 1024. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#000"/>
+  <path fill="#fff" fill-rule="evenodd" d="
+    M512 236
+    C580 272 652 292 736 298
+    C748 300 756 310 756 322
+    L756 520
+    C756 650 660 744 520 806
+    C514 809 510 809 504 806
+    C364 744 268 650 268 520
+    L268 322
+    C268 310 276 300 288 298
+    C372 292 444 272 512 236 Z
+    M546 338
+    L398 566
+    L490 566
+    L456 712
+    L626 466
+    L530 466
+    L580 338 Z"/>
+</svg>

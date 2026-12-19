@@ -10,7 +10,7 @@ use gpui::{
 use super::canvas::{action_color, is_traffic, match_icon, node_label, node_summary};
 use super::menu::{self, MenuEntry};
 use super::rename::Renaming;
-use super::{AstryxApp, CONTENT_PADDING, Source};
+use super::{AstryxApp, Source, layout};
 use crate::apps::{self, InstalledApp};
 use crate::log;
 use crate::proxy::rules::{self, Action, Match, NodeKind, RuleSet};
@@ -311,7 +311,7 @@ impl AstryxApp {
     }
 
     fn rule_set_menu(&self, set: &RuleSet) -> Vec<MenuEntry> {
-        let active = self.store.active_rules.as_deref() == Some(set.id.as_str());
+        let active = self.displayed_rule_id() == Some(set.id.as_str());
         let (open, toggle, duplicate, delete) =
             (set.id.clone(), set.id.clone(), set.id.clone(), set.id.clone());
         let rename = set.id.clone();
@@ -357,58 +357,40 @@ impl AstryxApp {
                         cx.notify();
                     }),
                 )
-                .child(icon_button("new-rule-set", Icon::Plus).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| this.new_rule_set(cx),
-                ))),
+                .when(!empty, |header| header.child(icon_button("new-rule-set", Icon::Plus)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.new_rule_set(cx))))),
             )
             .when(empty, |list| {
-                list.child(
-                    div()
-                        .px(px(10.))
-                        .text_size(px(12.))
-                        .text_color(color(theme::SUBTLE))
-                        .child("Everything goes through the server. Add a rule set to choose apps and sites."),
-                )
+                list.child(layout::sidebar_row("first-rule", Icon::Plus, false)
+                    .text_color(color(theme::MUTED))
+                    .child("New rule set")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.new_rule_set(cx))))
             })
             .child(div().flex().flex_col().gap(px(2.)).children(items))
     }
 
     fn rule_set_item(&self, set: &RuleSet, cx: &mut Context<Self>) -> AnyElement {
         let selected = self.source == Source::Rules(set.id.clone());
-        let active = self.store.active_rules.as_deref() == Some(set.id.as_str());
+        let active = self.displayed_rule_id() == Some(set.id.as_str());
         let id = set.id.clone();
         let menu_set = set.clone();
-        div()
-            .id(SharedString::from(format!("rule-set-{}", set.id)))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .h(px(32.))
-            .px(px(10.))
-            .rounded(px(7.))
-            .cursor_pointer()
-            .when(selected, |item| item.bg(color(theme::RAISED)))
-            .when(!selected, |item| item.hover(|s| s.bg(color(theme::HOVER))))
-            .child(icon(Icon::Rules, 15.).text_color(if active {
-                color(theme::ACCENT)
-            } else {
-                color(theme::MUTED)
-            }))
+        layout::sidebar_row(SharedString::from(format!("rule-set-{}", set.id)), Icon::Rules, selected)
+            .on_hover(self.name_hover_listener(format!("set-{}", set.id), cx))
             .child(self.rename_field(&Renaming::RuleSet(set.id.clone())).unwrap_or_else(|| {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .flex()
                     .text_color(if selected {
                         color(theme::TEXT)
                     } else {
                         color(theme::TEXT).opacity(0.72)
                     })
-                    .child(set.name.clone())
+                    .child(self.sliding_name(format!("set-{}", set.id), set.name.clone()))
                     .into_any_element()
             }))
             .when(active, |item| {
-                item.child(caption("IN USE").text_color(color(theme::ACCENT)))
+                item.child(caption("IN USE").text_color(color(theme::accent())))
             })
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if event.click_count() == 2 {
@@ -436,63 +418,23 @@ impl AstryxApp {
         let Some(set) = self.editing_rule_set() else {
             return div().into_any_element();
         };
-        let active = self.store.active_rules.as_deref() == Some(set.id.as_str());
+        let active = self.displayed_rule_id() == Some(set.id.as_str());
         let id = set.id.clone();
         let delete_id = set.id.clone();
         let paths = set.graph.compile().len();
 
-        let header = div()
-            .id("rules-header")
-            .on_click(super::titlebar_double_click)
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap_4()
-            .px(px(CONTENT_PADDING))
-            .pt(px(22.))
-            .pb(px(18.))
-            .border_b_1()
-            .border_color(color(theme::BORDER))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(5.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(21.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(set.name.clone()),
-                            )
-                            .when(active, |title| {
-                                title.child(caption("IN USE").text_color(color(theme::ACCENT)))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(color(theme::MUTED))
-                            .child(match paths {
-                                0 => "No complete paths yet: connect conditions to a result.".to_string(),
-                                1 => "1 path · tried top to bottom, local network always direct".to_string(),
-                                n => format!("{n} paths · tried top to bottom, local network always direct"),
-                            }),
-                    ),
-            )
+        let summary = match paths {
+            0 => "Connect a condition to a result to create a route.".to_owned(),
+            1 => "1 route · Local traffic stays direct".to_owned(),
+            n => format!("{n} routes · Checked top to bottom · Local traffic stays direct"),
+        };
+        let actions = div().flex().items_center().gap(px(8.))
             .child(if active {
                 icon_text_button("stop-using", Icon::X, "Stop using", ButtonKind::Secondary)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.use_rule_set(None, cx)))
                     .into_any_element()
             } else {
-                icon_text_button("use-rules", Icon::Check, "Use for connections", ButtonKind::Primary)
+                icon_text_button("use-rules", Icon::Check, "Use rules", ButtonKind::Primary)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.use_rule_set(Some(id.clone()), cx)
                     }))
@@ -511,7 +453,7 @@ impl AstryxApp {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(header)
+            .child(layout::header(set.name.clone(), summary, actions))
             .child(
                 div()
                     .flex_1()
@@ -578,11 +520,11 @@ impl AstryxApp {
                 .child(end("To", target))
                 .child(note(&if outputs.len() > 1 {
                     format!(
-                        "Tried {position} of {} from this node (higher on the canvas goes first). Press Delete to remove it.",
+                        "Tried {position} of {} from this node (higher on the canvas goes first).",
                         outputs.len()
                     )
                 } else {
-                    "The only path from this node. Press Delete to remove it.".to_string()
+                    "The only path from this node.".to_string()
                 }))
                 .into_any_element(),
         )
@@ -874,48 +816,4 @@ fn chip(
         .on_click(listener)
 }
 
-type Listener = Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static>;
-
-/// Options side by side; the chosen one is raised.
-pub(super) fn segmented(
-    id: &'static str,
-    options: Vec<(&'static str, bool, impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static)>,
-) -> impl IntoElement {
-    let options: Vec<(&'static str, bool, Listener)> = options
-        .into_iter()
-        .map(|(label, selected, listener)| (label, selected, Box::new(listener) as Listener))
-        .collect();
-    div()
-        .flex()
-        .flex_shrink_0()
-        .gap(px(2.))
-        .p(px(3.))
-        .h(px(36.))
-        .rounded(px(8.))
-        .bg(color(theme::BACKGROUND))
-        .border_1()
-        .border_color(color(theme::BORDER))
-        .children(options.into_iter().enumerate().map(|(i, (label, selected, listener))| {
-            div()
-                .id((id, i))
-                .flex()
-                .flex_1()
-                .justify_center()
-                .items_center()
-                .px(px(11.))
-                .rounded(px(6.))
-                .text_size(px(12.5))
-                .cursor_pointer()
-                .when(selected, |o| {
-                    o.bg(color(theme::RAISED))
-                        .text_color(color(theme::TEXT))
-                        .font_weight(FontWeight::MEDIUM)
-                })
-                .when(!selected, |o| {
-                    o.text_color(color(theme::MUTED))
-                        .hover(|s| s.text_color(color(theme::TEXT)))
-                })
-                .child(label)
-                .on_click(listener)
-        }))
-}
+pub(super) use gpui_kit::controls::segmented;

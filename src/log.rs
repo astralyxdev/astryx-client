@@ -106,6 +106,21 @@ pub fn init() {
 struct CoreLogs;
 
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CoreLogs {
+    // Decided once per call site, and the max level tells `tracing` to skip
+    // debug and trace events outright: the core's hot paths are full of
+    // them, and asking per event costs throughput.
+    fn register_callsite(&self, metadata: &'static tracing::Metadata<'static>) -> tracing::subscriber::Interest {
+        if *metadata.level() <= tracing::Level::INFO {
+            tracing::subscriber::Interest::always()
+        } else {
+            tracing::subscriber::Interest::never()
+        }
+    }
+
+    fn max_level_hint(&self) -> Option<tracing::level_filters::LevelFilter> {
+        Some(tracing::level_filters::LevelFilter::INFO)
+    }
+
     fn enabled(
         &self,
         metadata: &tracing::Metadata<'_>,

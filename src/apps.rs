@@ -8,8 +8,18 @@ pub struct InstalledApp {
     pub path: String,
 }
 
-/// The `.app` bundles in the usual places, sorted by name. Blocking.
+/// Installed apps, sorted by name. Blocking. macOS: the `.app` bundles in
+/// the usual places. Windows: programs (`.exe`) in Program Files and the
+/// user's Programs folder.
 pub fn installed() -> Vec<InstalledApp> {
+    let mut apps = scan();
+    apps.sort_by_key(|a| a.name.to_lowercase());
+    apps.dedup_by(|a, b| a.path == b.path);
+    apps
+}
+
+#[cfg(not(windows))]
+fn scan() -> Vec<InstalledApp> {
     let mut folders = vec![
         PathBuf::from("/Applications"),
         PathBuf::from("/Applications/Utilities"),
@@ -19,12 +29,58 @@ pub fn installed() -> Vec<InstalledApp> {
     if let Some(home) = dirs::home_dir() {
         folders.push(home.join("Applications"));
     }
-    let mut apps: Vec<InstalledApp> = folders.iter().flat_map(|f| bundles_in(f)).collect();
-    apps.sort_by_key(|a| a.name.to_lowercase());
-    apps.dedup_by(|a, b| a.path == b.path);
+    folders.iter().flat_map(|f| bundles_in(f)).collect()
+}
+
+#[cfg(windows)]
+fn scan() -> Vec<InstalledApp> {
+    let mut folders: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(|v| std::env::var(v).ok())
+        .map(PathBuf::from)
+        .collect();
+    if let Some(local) = dirs::data_local_dir() {
+        folders.push(local.join("Programs"));
+    }
+    let mut apps = Vec::new();
+    for folder in folders {
+        programs_in(&folder, 0, &mut apps);
+    }
     apps
 }
 
+/// `.exe` files up to two folders down, without installers and helpers.
+#[cfg(windows)]
+fn programs_in(folder: &Path, depth: usize, apps: &mut Vec<InstalledApp>) {
+    const SKIP: [&str; 9] = ["unins", "setup", "install", "update", "crash", "helper", "report", "elevat", "notif"];
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for path in entries.flatten().map(|e| e.path()) {
+        if path.is_dir() {
+            if depth < 2 {
+                programs_in(&path, depth + 1, apps);
+            }
+            continue;
+        }
+        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+            continue;
+        }
+        let Some(name) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        let lower = name.to_lowercase();
+        if SKIP.iter().any(|s| lower.contains(s)) {
+            continue;
+        }
+        apps.push(InstalledApp {
+            name,
+            path: path.to_string_lossy().into_owned(),
+        });
+    }
+}
+
+#[cfg(not(windows))]
 fn bundles_in(folder: &Path) -> Vec<InstalledApp> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();

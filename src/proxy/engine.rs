@@ -137,8 +137,13 @@ fn build_config(
     tun: bool,
     settings: &CoreSettings,
 ) -> Result<(serde_json::Value, Option<Bridge>), String> {
+    let mut group: Vec<serde_json::Value> = Vec::new();
     let (mut proxy, bridge) = match outbound::outbound(server)? {
         Outbound::Core(entry) => (entry, None),
+        Outbound::Group(members) => {
+            group = members;
+            (serde_json::Value::Null, None)
+        }
         Outbound::Http(http) => {
             let bridge = http_bridge::start(http)?;
             let entry = json!({
@@ -152,6 +157,9 @@ fn build_config(
         }
     };
     settings.apply_to_outbound(&mut proxy);
+    for member in group.iter_mut() {
+        settings.apply_to_outbound(member);
+    }
     let mut rule_lines = rules::core_rules(rules);
     // Local traffic stays local, ahead of the user's rules.
     for (i, line) in settings.leading_rules().into_iter().enumerate() {
@@ -179,6 +187,25 @@ fn build_config(
         "proxies": [proxy],
         "rules": rule_lines,
     });
+    if !group.is_empty() {
+        // Members as PROXY-1…n, and PROXY the group that picks among them:
+        // tested at once, then every two minutes; the fastest that answers.
+        let names: Vec<String> = (1..=group.len()).map(|i| format!("{PROXY}-{i}")).collect();
+        for (member, name) in group.iter_mut().zip(&names) {
+            member["name"] = json!(name);
+        }
+        config["proxies"] = json!(group);
+        config["proxy-groups"] = json!([{
+            "name": PROXY,
+            "type": "url-test",
+            "proxies": names,
+            "url": "https://www.gstatic.com/generate_204",
+            "interval": 120,
+            "tolerance": 50,
+            "lazy": false,
+        }]);
+        log::info("engine", format!("{} servers in the group, the core picks the fastest", names.len()));
+    }
     if tun {
         // Every app's traffic, UDP included, through a utun interface; DNS
         // answered by the core with stand-in addresses (fake-ip), so domain
@@ -284,10 +311,22 @@ impl Engine {
     /// Blocking: swaps the running core to another server and/or rules on
     /// the same port, so the system proxy stays as it is. Open connections
     /// are closed first; apps reconnect at once and get the new routing.
+    #[cfg(test)]
     pub fn reload(&mut self, server: &Connection, rules: Option<&RuleSet>) -> Result<(), String> {
+        let settings = self.settings.clone();
+        self.reload_with(server, rules, &settings)
+    }
+
+    /// Blocking: `reload`, with new settings.
+    pub fn reload_with(
+        &mut self,
+        server: &Connection,
+        rules: Option<&RuleSet>,
+        settings: &CoreSettings,
+    ) -> Result<(), String> {
         let started = Instant::now();
         let (config, bridge) =
-            build_config(server, rules, self.port, self.controller, &self.secret, self.tun, &self.settings)?;
+            build_config(server, rules, self.port, self.controller, &self.secret, self.tun, settings)?;
         let closed = self.api("DELETE", "/connections", None);
         if let Err(e) = &closed {
             log::warn("engine", format!("couldn't close connections before reloading: {e}"));
@@ -297,6 +336,7 @@ impl Engine {
             bridge.map(Bridge::stop);
             return Err(format!("the core couldn't reload: {e}"));
         }
+        self.settings = settings.clone();
         if let Some(old) = std::mem::replace(&mut self.bridge, bridge) {
             old.stop();
         }
@@ -348,7 +388,7 @@ impl Drop for Engine {
     }
 }
 
-fn free_port() -> Result<u16, String> {
+pub(crate) fn free_port() -> Result<u16, String> {
     TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
         .map(|a| a.port())
@@ -367,6 +407,106 @@ fn work_dir() -> PathBuf {
 mod tests {
     use super::*;
     use crate::proxy::link::parse_link;
+
+    /// Needs the internet: runs the core on the saved subscription's server
+    /// whose name contains ASTRYX_SERVER, on port 10892, for 45 s (for
+    /// measuring speed from outside).
+    #[test]
+    #[ignore]
+    fn hold_saved_server() {
+        let wanted = std::env::var("ASTRYX_SUB_NAME").unwrap_or_default();
+        let server_name = std::env::var("ASTRYX_SERVER").unwrap_or_default();
+        let store = crate::proxy::store::Store::load();
+        let sub = store.subscriptions.iter().find(|s| s.name.contains(&wanted)).expect("no such subscription");
+        let fetched = crate::proxy::subscription::fetch(&sub.url).expect("fetch failed");
+        let server = fetched.connections.iter().find(|c| c.name.contains(&server_name)).expect("no such server");
+        let settings = crate::proxy::settings::CoreSettings { port: Some(10892), ..Default::default() };
+        let mut engine = Engine::start_with(server, None, false, &settings).unwrap();
+        println!("READY {}", server.name);
+        std::thread::sleep(Duration::from_secs(45));
+        engine.stop();
+    }
+
+    /// Needs the internet: tries members of the first group of the saved
+    /// subscription ASTRYX_SUB_NAME one at a time, with core debug logs.
+    #[test]
+    #[ignore]
+    fn saved_subscription_members_one_by_one() {
+        let wanted = std::env::var("ASTRYX_SUB_NAME").unwrap_or_default();
+        let store = crate::proxy::store::Store::load();
+        let sub = store.subscriptions.iter().find(|s| s.name.contains(&wanted)).expect("no such subscription");
+        let fetched = crate::proxy::subscription::fetch(&sub.url).expect("fetch failed");
+        crate::log::init();
+        let group = fetched.connections.iter().find(|c| c.is_group()).unwrap();
+        let limit: usize = std::env::var("ASTRYX_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+        let settings = crate::proxy::settings::CoreSettings {
+            log_level: crate::proxy::settings::LogLevel::Debug,
+            ..Default::default()
+        };
+        for member in group.members.iter().take(limit) {
+            let server = parse_link(member).unwrap();
+            let result = Engine::start_with(&server, None, false, &settings).and_then(|mut engine| {
+                let exit = probe(engine.port);
+                engine.stop();
+                exit
+            });
+            if let Err(e) = &result {
+                println!("error: {e}");
+            }
+            println!(
+                "{} {:?}/{:?}/{:?} {}",
+                if result.is_ok() { "OK  " } else { "FAIL" },
+                server.protocol,
+                server.security,
+                server.transport,
+                server.host
+            );
+        }
+        for line in crate::log::as_text().lines().filter(|l| l.contains("core")) {
+            println!("{}", line.chars().take(260).collect::<String>());
+        }
+    }
+
+    /// Needs the internet and the user's saved subscriptions: fetches the
+    /// one named in ASTRYX_SUB_NAME (Xray JSON) and checks that each group
+    /// carries traffic. Prints names and results only.
+    #[test]
+    #[ignore]
+    fn saved_subscription_groups_carry_traffic() {
+        let wanted = std::env::var("ASTRYX_SUB_NAME").unwrap_or_default();
+        let store = crate::proxy::store::Store::load();
+        let sub = store.subscriptions.iter().find(|s| s.name.contains(&wanted)).expect("no such subscription");
+        let fetched = crate::proxy::subscription::fetch(&sub.url).expect("fetch failed");
+        let groups: Vec<_> = fetched.connections.iter().filter(|c| c.is_group()).collect();
+        println!("{} servers, {} groups", fetched.connections.len(), groups.len());
+        let limit: usize = std::env::var("ASTRYX_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+        for server in groups.into_iter().take(limit) {
+            let started = Instant::now();
+            let result = Engine::start(server, None, false).and_then(|mut engine| {
+                // Give the group its first round of tests.
+                std::thread::sleep(Duration::from_secs(4));
+                let exit = probe(engine.port);
+                engine.stop();
+                exit
+            });
+            match result {
+                Ok(exit) => println!("OK   {} ({} members) via {} in {} ms", server.name, server.members.len(), exit.country.unwrap_or_default(), started.elapsed().as_millis()),
+                Err(e) => println!("FAIL {} ({} members): {e}", server.name, server.members.len()),
+            }
+        }
+    }
+
+    /// Offline: the core accepts a WireGuard server and opens its port.
+    #[test]
+    fn core_accepts_wireguard() {
+        let server = parse_link(
+            "wireguard://cHJpdmF0ZWtleXByaXZhdGVrZXlwcml2YXRla2V5MDA%3D@203.0.113.7:51820?publickey=cHVibGlja2V5cHVibGlja2V5cHVibGlja2V5cHViMDA%3D&address=10.8.1.2/32#wg",
+        )
+        .unwrap();
+        assert_eq!(server.protocol, crate::proxy::link::Protocol::WireGuard);
+        let mut engine = Engine::start(&server, None, false).expect("core rejected WireGuard");
+        engine.stop();
+    }
 
     /// Offline: the core accepts every non-default setting (LAN sharing,
     /// local-network rules, overrides, a fixed port, debug logs).

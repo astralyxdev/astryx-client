@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use gpui::{AnyElement, ClickEvent, Context, FontWeight, SharedString, div, prelude::*, px};
 use serde::Deserialize;
 
-use super::{AstryxApp, CONTENT_PADDING, Source};
+use super::{AstryxApp, Source, layout};
 use crate::log;
 use crate::theme::{self, color};
 use crate::ui::{ButtonKind, Icon, caption, icon, icon_text_button};
@@ -15,15 +15,17 @@ use crate::ui::{ButtonKind, Icon, caption, icon, icon_text_button};
 pub enum Tool {
     MyIp,
     BlockCheck,
+    Admin,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 2] = [Tool::MyIp, Tool::BlockCheck];
+    const DIAGNOSTICS: [Tool; 2] = [Tool::MyIp, Tool::BlockCheck];
 
     pub fn label(self) -> &'static str {
         match self {
             Tool::MyIp => "Check my IP",
             Tool::BlockCheck => "Block checker",
+            Tool::Admin => "Manage servers",
         }
     }
 
@@ -31,6 +33,7 @@ impl Tool {
         match self {
             Tool::MyIp => Icon::Globe,
             Tool::BlockCheck => Icon::Search,
+            Tool::Admin => Icon::Server,
         }
     }
 }
@@ -139,36 +142,12 @@ impl AstryxApp {
         let items: Vec<AnyElement> = if self.collapsed_tools {
             Vec::new()
         } else {
-            Tool::ALL
+            Tool::DIAGNOSTICS
                 .into_iter()
                 .map(|tool| {
                     let selected = self.source == Source::Tool(tool);
-                    div()
-                        .id(SharedString::from(format!("tool-{}", tool.label())))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .h(px(32.))
-                        .px(px(10.))
-                        .rounded(px(7.))
-                        .cursor_pointer()
-                        .when(selected, |item| item.bg(color(theme::RAISED)))
-                        .when(!selected, |item| item.hover(|s| s.bg(color(theme::HOVER))))
-                        .child(icon(tool.glyph(), 15.).text_color(if selected {
-                            color(theme::ACCENT)
-                        } else {
-                            color(theme::MUTED)
-                        }))
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_color(if selected {
-                                    color(theme::TEXT)
-                                } else {
-                                    color(theme::TEXT).opacity(0.72)
-                                })
-                                .child(tool.label()),
-                        )
+                    layout::sidebar_row(SharedString::from(format!("tool-{}", tool.label())), tool.glyph(), selected)
+                        .child(tool.label())
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_tool(tool, cx)))
                         .into_any_element()
                 })
@@ -193,6 +172,7 @@ impl AstryxApp {
         match tool {
             Tool::MyIp => self.render_my_ip(cx),
             Tool::BlockCheck => self.render_block_check(cx),
+            Tool::Admin => self.render_admin(cx),
         }
     }
 
@@ -214,46 +194,21 @@ impl AstryxApp {
             )),
             _ => None,
         };
-        let header = div()
-            .id("tool-header")
-            .on_click(super::titlebar_double_click)
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap_4()
-            .px(px(CONTENT_PADDING))
-            .pt(px(24.))
-            .pb(px(20.))
-            .border_b_1()
-            .border_color(color(theme::BORDER))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(5.))
-                    .child(div().text_size(px(21.)).font_weight(FontWeight::SEMIBOLD).child("Check my IP"))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(color(theme::MUTED))
-                            .child("What websites see, asked of ipinfo.io: directly, and through Astryx."),
-                    ),
+        let header = layout::header(
+            "Check my IP",
+            "Compare your direct and proxy addresses using ipinfo.io.",
+            icon_text_button(
+                "check-again",
+                Icon::Refresh,
+                if state.checking { "Checking…" } else { "Check again" },
+                ButtonKind::Secondary,
             )
-            .child(
-                icon_text_button(
-                    "check-again",
-                    Icon::Refresh,
-                    if state.checking { "Checking…" } else { "Check again" },
-                    ButtonKind::Secondary,
-                )
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    if !this.my_ip.checking {
-                        this.check_my_ip(cx);
-                    }
-                })),
-            );
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                if !this.my_ip.checking {
+                    this.check_my_ip(cx);
+                }
+            })),
+        );
 
         let through = if connected || state.through.is_some() {
             state.through.as_ref()
@@ -267,14 +222,7 @@ impl AstryxApp {
             .flex_col()
             .child(header)
             .child(
-                div()
-                    .id("my-ip")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px(px(CONTENT_PADDING))
-                    .pt(px(22.))
-                    .pb(px(CONTENT_PADDING))
+                layout::scroll_body("my-ip")
                     .flex()
                     .flex_col()
                     .gap(px(16.))
@@ -282,6 +230,7 @@ impl AstryxApp {
                         div()
                             .grid()
                             .grid_cols(2)
+                            .flex_shrink_0()
                             .gap(px(12.))
                             .child(ip_card("Without Astryx", Icon::Globe, state.direct.as_ref(), state.checking, None))
                             .child(ip_card(
@@ -303,18 +252,18 @@ impl AstryxApp {
                                 .rounded(px(10.))
                                 .border_1()
                                 .border_color(if good {
-                                    color(theme::ACCENT).opacity(0.35)
+                                    color(theme::accent()).opacity(0.35)
                                 } else {
                                     color(theme::DANGER).opacity(0.35)
                                 })
                                 .bg(if good {
-                                    color(theme::ACCENT).opacity(0.06)
+                                    color(theme::accent()).opacity(0.06)
                                 } else {
                                     color(theme::DANGER).opacity(0.06)
                                 })
                                 .child(
                                     icon(if good { Icon::Check } else { Icon::Alert }, 14.).text_color(if good {
-                                        color(theme::ACCENT)
+                                        color(theme::accent())
                                     } else {
                                         color(theme::DANGER)
                                     }),
@@ -323,9 +272,7 @@ impl AstryxApp {
                         )
                     })
                     .when(!state.tun, |page| {
-                        page.child(caption(
-                            "As a system proxy, browsers can still reveal your own address through WebRTC or QUIC. TUN mode covers that.",
-                        ))
+                        page.child(layout::hint("With system proxy mode, WebRTC or QUIC may still reveal your direct IP."))
                     }),
             )
             .into_any_element()
@@ -359,14 +306,15 @@ fn ip_card(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.))
+                        .flex_wrap()
+                        .gap(px(8.))
                         .when_some(info.country.as_deref().map(flag), |row, flag| {
                             row.child(div().text_size(px(22.)).child(flag))
                         })
                         .child(
                             div()
                                 .font_family(theme::MONO)
-                                .text_size(px(19.))
+                                .text_size(px(if info.ip.contains(':') { 13. } else { 17. }))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(info.ip.clone()),
                         ),

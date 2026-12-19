@@ -69,6 +69,9 @@ pub struct CoreSettings {
     pub udp: Override,
     /// Accept servers whose TLS certificate doesn't verify.
     pub skip_cert_verify: Override,
+    /// Xray carries VLESS, VMess, Trojan, Shadowsocks and Hysteria 2 (the
+    /// reference implementation). Provider-defined balancers require it.
+    pub use_xray: bool,
 }
 
 impl Default for CoreSettings {
@@ -84,6 +87,7 @@ impl Default for CoreSettings {
             mtu: 1500,
             udp: Override::Link,
             skip_cert_verify: Override::Link,
+            use_xray: true,
         }
     }
 }

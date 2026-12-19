@@ -1,0 +1,18 @@
+[package]
+name = "gpui-kit"
+version = "0.1.0"
+edition = "2024"
+description = "Astralyx's GPUI components: theme, icons, buttons, text input, menus, controls"
+publish = false
+
+[lib]
+name = "gpui_kit"
+
+[dependencies]
+gpui = { path = "../gpui" }
+unicode-segmentation = { path = "../unicode-segmentation" }
+
+[features]
+# Shaders compiled at runtime: builds without Xcode's Metal toolchain.
+default = ["runtime_shaders"]
+runtime_shaders = ["gpui/runtime_shaders"]

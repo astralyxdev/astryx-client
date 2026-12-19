@@ -21,6 +21,8 @@ pub enum Outbound {
     Core(Value),
     /// An HTTP(S) proxy, reached through the local bridge.
     Http(HttpProxy),
+    /// Several servers; the core uses the fastest that answers.
+    Group(Vec<Value>),
 }
 
 #[derive(Clone, Debug)]
@@ -33,6 +35,24 @@ pub struct HttpProxy {
 }
 
 pub fn outbound(server: &Connection) -> Result<Outbound, String> {
+    if server.is_group() {
+        let mut entries = Vec::new();
+        let mut first_error = None;
+        for member in &server.members {
+            match link::parse_link(member).and_then(|c| outbound(&c)) {
+                Ok(Outbound::Core(entry)) => entries.push(entry),
+                // HTTP(S) needs the bridge: not inside a group.
+                Ok(_) => {}
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+        if entries.is_empty() {
+            return Err(first_error.unwrap_or_else(|| "the group has no usable servers".into()));
+        }
+        return Ok(Outbound::Group(entries));
+    }
     let uri = server.uri.trim();
     let (_, rest) = uri.split_once("://").ok_or("not a link")?;
     let entry = match server.protocol {
@@ -43,6 +63,8 @@ pub fn outbound(server: &Connection) -> Result<Outbound, String> {
         Protocol::Hysteria2 => hysteria2(&Query::parse(uri)?)?,
         Protocol::Tuic => tuic(&Query::parse(uri)?)?,
         Protocol::Socks => socks(&Query::parse(uri)?)?,
+        Protocol::WireGuard => super::wireguard::Config::from_link(uri)?.clash_entry(PROXY),
+        Protocol::AmneziaWg => return Err("AmneziaWG runs through mihomo".into()),
         Protocol::Http | Protocol::Https => {
             let link = Query::parse(uri)?;
             return Ok(Outbound::Http(HttpProxy {
@@ -418,7 +440,7 @@ mod tests {
     fn core(link: &str) -> Value {
         match outbound(&parse_link(link).unwrap()).unwrap() {
             Outbound::Core(value) => value,
-            Outbound::Http(_) => panic!("expected a core outbound"),
+            _ => panic!("expected a core outbound"),
         }
     }
 
@@ -498,7 +520,7 @@ mod tests {
                 assert_eq!((p.host.as_str(), p.port), ("proxy.io", 8443));
                 assert_eq!(p.username.as_deref(), Some("user"));
             }
-            Outbound::Core(_) => panic!("expected the HTTP bridge"),
+            _ => panic!("expected the HTTP bridge"),
         }
     }
 

@@ -1,3 +1,4 @@
+pub mod download;
 pub mod engine;
 pub mod helper;
 pub mod http_bridge;
@@ -9,5 +10,11 @@ pub mod store;
 pub mod subscription;
 pub mod system_proxy;
 pub mod tunnel;
+pub mod wireguard;
+pub mod mihomo;
+pub mod xcore;
+pub mod xcore_config;
+pub mod xray;
+pub mod xray_profile;
 
 pub use link::Connection;

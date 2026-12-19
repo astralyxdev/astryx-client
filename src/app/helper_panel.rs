@@ -11,12 +11,14 @@ use crate::theme::{self, color};
 use crate::ui::{ButtonKind, button};
 
 #[derive(Clone, Copy)]
-enum Action {
+pub(super) enum HelperAction {
     Install,
     Start,
     Restart,
     Uninstall,
 }
+
+type Action = HelperAction;
 
 impl Action {
     fn busy(self) -> &'static str {
@@ -32,7 +34,7 @@ impl Action {
 pub(super) const WARNING: u32 = 0xe8b04a;
 
 impl AstryxApp {
-    fn helper_action(&mut self, action: Action, cx: &mut Context<Self>) {
+    pub(super) fn helper_action(&mut self, action: Action, cx: &mut Context<Self>) {
         if self.tunnel.helper_busy.is_some() {
             return;
         }
@@ -75,18 +77,18 @@ impl AstryxApp {
             None => ("Checking…", color(theme::SUBTLE), "Looking for the network helper."),
             Some(Status::Ready) if self.store.tun_mode => (
                 "Running",
-                color(theme::ACCENT),
-                "Routes every app's traffic, UDP included (TUN).",
+                color(theme::accent()),
+                "The network helper is running in TUN mode.",
             ),
             Some(Status::Ready) => (
                 "Running",
-                color(theme::ACCENT),
-                "Ready, but TUN mode is off: Astryx uses the system proxy.",
+                color(theme::accent()),
+                "Ready for TUN. Astryx currently uses the system proxy.",
             ),
             Some(Status::UpdateAvailable) => (
                 "Update available",
-                color(theme::ACCENT),
-                "Running from an older build of Astryx. It works; update when convenient.",
+                color(theme::accent()),
+                "A newer helper is available. The current version still works.",
             ),
             Some(Status::Stopped) => (
                 "Stopped",
@@ -106,7 +108,7 @@ impl AstryxApp {
         }
     }
 
-    /// The helper's card on the Settings page.
+    /// The helper's row on the Settings page.
     pub(super) fn render_helper_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.tunnel.helper;
         let (state, dot, detail) = self.helper_summary();
@@ -147,16 +149,14 @@ impl AstryxApp {
             })
             .collect();
 
+        // A row of the Settings section it sits in, not a card of its own.
         div()
             .flex_shrink_0()
-            .p(px(16.))
+            .px(px(16.))
+            .py(px(14.))
             .flex()
             .flex_col()
             .gap(px(8.))
-            .rounded(px(10.))
-            .bg(color(theme::SURFACE))
-            .border_1()
-            .border_color(color(theme::BORDER))
             .child(
                 div()
                     .flex()
@@ -195,7 +195,7 @@ impl AstryxApp {
                 )
             })
             .when(!buttons.is_empty(), |panel| {
-                panel.child(div().flex().gap(px(6.)).children(buttons))
+                panel.child(div().flex().flex_wrap().gap(px(8.)).children(buttons))
             })
     }
 }

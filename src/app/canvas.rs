@@ -139,7 +139,7 @@ pub fn match_icon(kind: Match) -> Icon {
 
 pub fn action_color(action: Action) -> Hsla {
     match action {
-        Action::Proxy => color(theme::ACCENT),
+        Action::Proxy => color(theme::accent()),
         Action::Direct => color(0x7fb2f0),
         Action::Block => color(theme::DANGER),
     }
@@ -615,7 +615,7 @@ impl AstryxApp {
             };
             let tint = match &wire_target {
                 Some((_, false)) => color(theme::DANGER),
-                _ => color(theme::ACCENT),
+                _ => color(theme::accent()),
             };
             wires.push(Wire {
                 from: view.to_local(sx, sy),
@@ -749,8 +749,9 @@ impl AstryxApp {
         };
         div()
             .absolute()
-            .bottom(px(14.))
-            .left(px(14.))
+            .bottom(px(16.))
+            .left(px(16.))
+            .right(px(16.))
             .flex()
             .items_center()
             .gap(px(12.))
@@ -797,7 +798,8 @@ impl AstryxApp {
                         },
                     ))),
             )
-            .child(caption("Drag ● to connect · right-click for more · ⌘-scroll to zoom"))
+            .child(caption("Drag to connect · Right-click for options")
+                .min_w_0().truncate())
     }
 
     /// A node, plus its input port, output port and + button.
@@ -838,7 +840,7 @@ impl AstryxApp {
                         .flex()
                         .items_center()
                         .gap(z(8.))
-                        .child(icon(Icon::Activity, 15. * zoom).text_color(color(theme::ACCENT)))
+                        .child(icon(Icon::Activity, 15. * zoom).text_color(color(theme::accent())))
                         .child(div().font_weight(FontWeight::SEMIBOLD).child("Traffic")),
                 )
                 .child(
@@ -998,7 +1000,7 @@ impl AstryxApp {
                 .rounded(z(10.))
                 .border_1()
                 .border_color(match wire_target {
-                    Some(true) => color(theme::ACCENT),
+                    Some(true) => color(theme::accent()),
                     Some(false) => color(theme::DANGER),
                     None if selected => color(theme::TEXT).opacity(0.85),
                     None => border,
@@ -1054,7 +1056,7 @@ impl AstryxApp {
                 port(x, y, true)
                     .id(ElementId::Name(format!("out-{}", node.id).into()))
                     .cursor_crosshair()
-                    .hover(|s| s.bg(color(theme::ACCENT)).border_color(color(theme::ACCENT)))
+                    .hover(|s| s.bg(color(theme::accent())).border_color(color(theme::accent())))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, _, cx| {
@@ -1093,8 +1095,8 @@ impl AstryxApp {
                         .text_color(color(theme::MUTED))
                         .cursor_pointer()
                         .hover(|s| {
-                            s.bg(color(theme::ACCENT))
-                                .border_color(color(theme::ACCENT))
+                            s.bg(color(theme::accent()))
+                                .border_color(color(theme::accent()))
                                 .text_color(color(theme::ON_ACCENT))
                         })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

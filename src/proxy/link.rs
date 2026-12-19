@@ -21,6 +21,8 @@ pub enum Protocol {
     Socks,
     Http,
     Https,
+    WireGuard,
+    AmneziaWg,
 }
 
 impl Protocol {
@@ -35,6 +37,8 @@ impl Protocol {
             Protocol::Socks => "SOCKS",
             Protocol::Http => "HTTP",
             Protocol::Https => "HTTPS",
+            Protocol::WireGuard => "WG",
+            Protocol::AmneziaWg => "AWG",
         }
     }
 }
@@ -51,9 +55,19 @@ pub struct Connection {
     /// `tls` / `reality`, or the cipher for Shadowsocks.
     pub security: Option<String>,
     pub uri: String,
+    /// Share links for a group's selectable members, not its fallback.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<String>,
+    /// Native provider settings, absent on share links and older saved profiles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xray: Option<Box<super::xray_profile::Profile>>,
 }
 
 impl Connection {
+    pub fn is_group(&self) -> bool {
+        !self.members.is_empty()
+    }
+
     pub fn endpoint(&self) -> String {
         if self.host.contains(':') {
             format!("[{}]:{}", self.host, self.port)
@@ -95,6 +109,12 @@ pub fn parse_link(link: &str) -> Result<Connection, String> {
         "https" => standard(&link, Protocol::Https),
         "vmess" => vmess(&link, rest),
         "ss" => shadowsocks(&link, rest),
+        "wireguard" | "wg" => {
+            let config = super::wireguard::Config::from_link(&link)?;
+            let protocol = if config.is_amnezia() { Protocol::AmneziaWg } else { Protocol::WireGuard };
+            let name = config.name.clone();
+            Ok(connection(protocol, name, config.host.clone(), config.port, None, None, &config.to_link()))
+        }
         other => Err(format!("unsupported protocol “{other}”")),
     }
 }
@@ -181,7 +201,24 @@ fn connection(
         transport,
         security,
         uri: uri.to_string(),
+        members: Vec::new(),
+        xray: None,
     }
+}
+
+/// A group of servers under one name. It looks like its first member
+/// (protocol, host); its link is every member's, one per line.
+pub fn group(name: &str, links: Vec<String>) -> Option<Connection> {
+    let members: Vec<(String, Connection)> = links
+        .into_iter()
+        .filter_map(|l| parse_link(&l).ok().map(|c| (l, c)))
+        .collect();
+    let (_, first) = members.first()?;
+    let mut connection = first.clone();
+    connection.name = name.to_string();
+    connection.uri = members.iter().map(|(l, _)| l.as_str()).collect::<Vec<_>>().join("\n");
+    connection.members = members.into_iter().map(|(l, _)| l).collect();
+    Some(connection)
 }
 
 fn standard(link: &str, protocol: Protocol) -> Result<Connection, String> {

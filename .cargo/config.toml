@@ -2,3 +2,10 @@
 # features for that one crate on the stable toolchain.
 [env]
 RUSTC_BOOTSTRAP = "clash_lib"
+
+# Windows builds from macOS (scripts/package-windows.sh): MinGW-w64 links.
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
+ar = "x86_64-w64-mingw32-ar"
+# One self-contained .exe: the MinGW runtime (libgcc, winpthread) linked in.
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=-static", "-C", "link-arg=-static-libgcc"]

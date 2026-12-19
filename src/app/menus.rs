@@ -14,10 +14,12 @@ impl AstryxApp {
     /// The sidebar's and the server area's empty space.
     pub(super) fn general_menu(&self) -> Vec<MenuEntry> {
         let mut entries = vec![
-            menu::item("Add source…", Icon::Plus, |this, window, cx| this.open_add(window, cx)),
+            menu::item("Create server…", Icon::Server, |this, window, cx| this.open_admin(window, cx)),
+            menu::item("Manage servers…", Icon::Terminal, |this, window, cx| this.manage_hosts(window, cx)),
+            menu::item("Add existing server…", Icon::Plus, |this, window, cx| this.open_add(window, cx)),
             menu::item("New rule set", Icon::Rules, |this, _, cx| this.new_rule_set(cx)),
         ];
-        if self.store.subscriptions.is_empty() {
+        if self.store.subscriptions.is_empty() || !self.updating.is_empty() {
             entries.push(menu::disabled("Update all subscriptions", Icon::Refresh));
         } else {
             entries.push(menu::item("Update all subscriptions", Icon::Refresh, |this, _, cx| {
@@ -26,7 +28,7 @@ impl AstryxApp {
         }
         entries.push(MenuEntry::Separator);
         entries.push(menu::label("Route traffic with"));
-        let tun = self.store.tun_mode;
+        let tun = self.displayed_tun();
         entries.push(menu::item(
             if tun { "TUN, every app  ✓" } else { "TUN, every app" },
             Icon::Zap,
@@ -53,7 +55,11 @@ impl AstryxApp {
                 this.source = Source::Subscription(show.clone());
                 cx.notify();
             }),
-            menu::item("Update", Icon::Refresh, move |this, _, cx| this.update_subscription(update.clone(), cx)),
+            if self.updating.contains(&s.id) {
+                menu::disabled("Updating…", Icon::Refresh)
+            } else {
+                menu::item("Update", Icon::Refresh, move |this, _, cx| this.update_subscription(update.clone(), cx))
+            },
             {
                 let rename = s.id.clone();
                 menu::item("Rename", Icon::Mask, move |this, window, cx| {
@@ -69,11 +75,14 @@ impl AstryxApp {
     }
 
     pub(super) fn server_menu(&self, server: &Connection, removable: bool) -> Vec<MenuEntry> {
-        let connected = self.tunnel.server.as_ref().is_some_and(|s| s.id == server.id) && self.is_connected();
+        let current = self.tunnel.server.as_ref().is_some_and(|s| s.id == server.id);
+        let connected = current && self.is_connected();
         let id = server.id.clone();
         let link = server.uri.clone();
         let address = server.endpoint();
-        let mut entries = vec![if connected {
+        let mut entries = vec![if current && self.tunnel.status == super::footer::Status::Connecting {
+            menu::item("Cancel", Icon::X, |this, _, cx| this.disconnect(cx))
+        } else if connected {
             menu::item("Disconnect", Icon::Unplug, |this, _, cx| this.disconnect(cx))
         } else {
             menu::item("Connect", Icon::Zap, move |this, _, cx| this.select_server(id.clone(), cx))
@@ -104,7 +113,7 @@ impl AstryxApp {
 
     /// Cut, copy and paste for a text field.
     pub(super) fn input_menu(&mut self, input: Entity<TextInput>, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let has_selection = input.read(cx).has_selection();
+        let has_selection = input.read(cx).can_copy();
         let (cut, copy, paste, all) = (input.clone(), input.clone(), input.clone(), input);
         let entries = vec![
             if has_selection {
@@ -156,6 +165,7 @@ impl AstryxApp {
         if let Some(server) = self.tunnel.server.clone() {
             let id = server.id.clone();
             entries.push(menu::item("Show server", Icon::Grid, move |this, _, cx| {
+                this.server_search.update(cx, |input, cx| input.clear(cx));
                 this.source = this.source_of(&id);
                 cx.notify();
             }));

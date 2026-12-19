@@ -5,12 +5,14 @@ edition = "2024"
 publish = false
 
 [dependencies]
+# Use the same patched GPUI for the app and its widgets. Runtime shaders
+# avoid the Xcode Metal toolchain (see vendor/gpui/ASTRYX-PATCH.md for Windows).
+gpui = { path = "vendor/gpui", features = ["runtime_shaders"] }
+gpui-kit = { path = "vendor/gpui-kit" }
+flate2 = "1"
 base64 = "0.22"
 dirs = "6"
 libc = "0.2"
-# `runtime_shaders` compiles the Metal shaders at startup, so building doesn't
-# need the full Xcode toolchain.
-gpui = { version = "0.2.2", features = ["runtime_shaders"] }
 percent-encoding = "2"
 rustls = { version = "0.23", default-features = false }
 serde = { version = "1", features = ["derive"] }
@@ -20,15 +22,17 @@ tokio-rustls = { version = "0.26", default-features = false }
 tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
-unicode-segmentation = "1"
 ureq = "3"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 webpki-roots = "1"
+futures = "0.3"
+# Downloaded cores: checked and unpacked in-process, the same on every OS.
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 # The menu bar (tray) item: AppKit, which GPUI doesn't expose.
 [target.'cfg(target_os = "macos")'.dependencies]
-futures = "0.3"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSObject", "NSData", "NSDictionary", "NSGeometry"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
@@ -51,13 +55,30 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSWorkspace",
 ] }
 
+# Use the Windows SDK resource compiler when building on Windows.
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3.0"
+
+# Windows: the tray, the system proxy (registry + WinINet), the window's
+# handle (to hide it to the tray) and hidden child processes.
+[target.'cfg(windows)'.dependencies]
+tray-icon = { path = "vendor/tray-icon", default-features = false }
+winreg = "0.55"
+raw-window-handle = "0.6"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinInet",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Threading",
+] }
+
 # The proxy core: every protocol, the routing rules and the local mixed
 # (HTTP + SOCKS5) port the system proxy points at.
 [dependencies.clash-lib]
 git = "https://github.com/Watfaq/clash-rs"
 rev = "2f62452678211746348b97e72fee0e78b8dc1b40"
 default-features = false
-features = ["aws-lc-rs", "zero_copy", "shadowsocks", "tuic", "tun"]
+features = ["aws-lc-rs", "zero_copy", "shadowsocks", "tuic", "tun", "wireguard"]
 
 [profile.dev]
 opt-level = 1
@@ -65,8 +86,30 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
+[patch.crates-io]
+# Use the in-tree UI crates without modifying their published manifests.
+gpui-macros = { path = "vendor/gpui-macros" }
+gpui_collections = { path = "vendor/gpui_collections" }
+gpui_derive_refineable = { path = "vendor/gpui_derive_refineable" }
+gpui_http_client = { path = "vendor/gpui_http_client" }
+gpui_media = { path = "vendor/gpui_media" }
+gpui_perf = { path = "vendor/gpui_perf" }
+gpui_refineable = { path = "vendor/gpui_refineable" }
+gpui_semantic_version = { path = "vendor/gpui_semantic_version" }
+gpui_sum_tree = { path = "vendor/gpui_sum_tree" }
+gpui_util = { path = "vendor/gpui_util" }
+gpui_util_macros = { path = "vendor/gpui_util_macros" }
+muda = { path = "vendor/muda" }
+raw-window-handle = { path = "vendor/raw-window-handle" }
+taffy = { path = "vendor/taffy" }
+unicode-segmentation = { path = "vendor/unicode-segmentation" }
+zed-font-kit = { path = "vendor/zed-font-kit" }
+
 # clash-rs builds against its own rustls forks (REALITY needs them); a git
 # dependency doesn't bring its workspace's patches along, so they're here.
-[patch.crates-io]
 rustls = { git = "https://github.com/Watfaq/rustls.git", rev = "63d10d50f2308478f366f14f9f81e378f5911e3c" }
 tokio-rustls = { git = "https://github.com/Watfaq/tokio-rustls.git", rev = "b26e3e2b7a0161d505fd12d6e545b16463f1a45f" }
+
+[profile.release]
+# Smaller app: no debug symbols in the shipped binary.
+strip = true
