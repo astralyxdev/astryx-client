@@ -1,10 +1,10 @@
 ![Build](../docs/banners/build.webp)
 
 <p align="center">
-  <a href="../README.md">Astryx</a> · <a href="../docs/build.md">Build</a> · <strong>UI sources</strong> · <a href="gpui/ASTRYX-PATCH.md">Windows</a>
+  <a href="../README.md">Astryx</a> · <a href="../docs/build.md">Build</a> · <strong>Vendored sources</strong> · <a href="gpui/ASTRYX-PATCH.md">Windows</a>
 </p>
 
-# Astryx UI sources
+# Astryx vendored sources
 
 The app and its widgets share one copy of GPUI. [Build from the repository root](../docs/build.md#run-locally).
 All local crates live here, so you can work on them without a sibling checkout or symlink.
@@ -18,6 +18,7 @@ All local crates live here, so you can work on them without a sibling checkout o
 | Windowing and rendering | [GPUI 0.2.2](gpui/) · [Windows patches](gpui/ASTRYX-PATCH.md) |
 | Layout and text | [Taffy](taffy/) · [Font selection](zed-font-kit/) · [Unicode boundaries](unicode-segmentation/) |
 | Native integration | [Window handles](raw-window-handle/) · [Tray](tray-icon/) · [Menus](muda/) |
+| Proxy dependency | [SSH key formats](ssh-key/) |
 
 ## Add an icon
 
@@ -36,6 +37,15 @@ with the sources so a registry update cannot silently displace a patch.
 
 - Update GPUI, `gpui-macros` and the `gpui_*` crates together. Reapply the
   [Windows backend changes](gpui/ASTRYX-PATCH.md) and retain upstream license files.
+- Keep GPUI pointed at the local Taffy so both lockfiles use `grid` 1.0.1 or later.
+  The Windows tray builds without default features. Keep the GTK dependencies
+  behind the tray's `gtk` feature.
+- Clash 0.13 depends on `ssh-key` even with its SSH proxy disabled. The library
+  sources match the [0.6.7 release](https://crates.io/crates/ssh-key/0.6.7).
+  Its [local manifest](ssh-key/Cargo.toml) moves `rsa?/std` out of `std` and
+  enables `rsa/std` only with the optional `rsa` feature. This keeps the unused
+  RSA backend out of the lockfile. Astryx uses system OpenSSH for server management.
+  Remove this patch once Clash makes `ssh-key` optional or upgrades it.
 - Omit examples from GPUI, Taffy and zed-font-kit, and benchmarks from
   unicode-segmentation. Remove their corresponding targets from the local manifests.
 - Check both platforms. Each patched package should resolve under `vendor/`.
@@ -60,6 +70,7 @@ PATH="/opt/homebrew/opt/rustup/bin:$PATH" \
 | --- | --- | --- |
 | Lucide and Feather icons | [Local notice](gpui-kit/assets/LICENSE-Lucide) | [Lucide 1.66.0](https://raw.githubusercontent.com/lucide-icons/lucide/1.66.0/LICENSE) |
 | Taffy | [Local notice](taffy/LICENSE.md) | [Pinned source](https://raw.githubusercontent.com/DioxusLabs/taffy/599b1b7d7410d97e13bafc4c01fbe6d7a9cf060a/LICENSE.md) |
+| ssh-key | [Apache 2.0](ssh-key/LICENSE-APACHE) or [MIT](ssh-key/LICENSE-MIT) | [RustCrypto SSH](https://github.com/RustCrypto/SSH/tree/6ae2c0850c0febb485fa53678cd622aa0e5f3db5/ssh-key) |
 
 ---
 

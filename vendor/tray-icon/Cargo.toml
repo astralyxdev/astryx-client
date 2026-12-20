@@ -37,7 +37,9 @@ repository = "https://github.com/tauri-apps/tray-icon"
 
 [features]
 common-controls-v6 = ["muda/common-controls-v6"]
-default = ["libxdo"]
+default = ["libxdo", "gtk"]
+# Astryx only needs the Windows tray. Keep GTK out of that dependency graph.
+gtk = ["muda/gtk", "dep:libappindicator"]
 libxdo = ["muda/libxdo"]
 serde = [
     "muda/serde",
@@ -53,7 +55,6 @@ version = "0.5"
 
 [dependencies.muda]
 version = "0.17"
-features = ["gtk"]
 default-features = false
 
 [dependencies.once_cell]
@@ -91,6 +92,7 @@ version = "6"
 
 [target.'cfg(target_os = "linux")'.dependencies.libappindicator]
 version = "0.9"
+optional = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies.gtk]
 version = "0.18"

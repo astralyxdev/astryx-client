@@ -99,7 +99,7 @@ version = "0.2.7"
 optional = true
 
 [dependencies.grid]
-version = "0.18.0"
+version = "1.0.1"
 optional = true
 default-features = false
 

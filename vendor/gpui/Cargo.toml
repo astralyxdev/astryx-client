@@ -266,6 +266,7 @@ version = "0.2.2"
 package = "gpui_sum_tree"
 
 [dependencies.taffy]
+path = "../taffy"
 version = "=0.9.0"
 
 [dependencies.thiserror]
