@@ -49,6 +49,9 @@ On first launch, [import a connection](connect.md). Astryx downloads Xray or
 mihomo from GitHub when a profile first needs it. The network helper is a
 separate installation under **Settings** for [TUN mode](routing.md#choose-a-mode).
 
+Debug and test builds leave login items untouched. To check
+[Open at login](connect.md#open-at-login), use the packaged app.
+
 ## Package on macOS
 
 Both scripts read the version from [Cargo.toml](../Cargo.toml) and write to

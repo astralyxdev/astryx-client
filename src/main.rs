@@ -7,6 +7,7 @@ mod apps;
 mod log;
 mod platform;
 mod proxy;
+mod startup;
 mod theme;
 #[cfg(any(target_os = "macos", windows))]
 mod tray;

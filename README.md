@@ -21,6 +21,9 @@
 2. Open **All servers** and click **Connect**. The bottom bar shows the active server and connection mode.
 3. Close the window to keep the connection running. Use the menu bar or system tray to switch servers or disconnect.
 
+Astryx opens at login by default after you first run the installed app.
+Turn it off in **Settings → Startup → Open at login**. You still choose when to connect.
+
 **System proxy** works with apps that follow your computer’s proxy settings.
 For other apps and UDP traffic, install the **Network helper** in **Settings** and select **TUN**.
 

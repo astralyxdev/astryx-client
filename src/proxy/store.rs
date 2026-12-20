@@ -40,6 +40,9 @@ pub struct Store {
     pub recent: Vec<String>,
     #[serde(default)]
     pub appearance: crate::theme::Appearance,
+    /// None until the installed app applies the login default once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_at_login: Option<bool>,
     #[serde(default)]
     pub manual: Vec<Connection>,
     /// Manually saved SSH destinations, never populated by providers.
@@ -91,6 +94,7 @@ impl Default for Store {
         Store {
             recent: Vec::new(),
             appearance: Default::default(),
+            open_at_login: None,
             manual: Vec::new(),
             ssh_targets: Vec::new(),
             subscriptions: Vec::new(),

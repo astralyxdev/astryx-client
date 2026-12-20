@@ -45,7 +45,7 @@ use canvas::CanvasView;
 use footer::Tunnel;
 use menu::ContextMenu;
 use rename::Renaming;
-use settings::SettingsForm;
+use settings::{LoginStatus, SettingsForm};
 use rules::RulesEditor;
 use tools::{MyIp, Tool};
 
@@ -104,6 +104,7 @@ pub struct AstryxApp {
     block_check: BlockCheck,
     admin: admin::ServerAdmin,
     settings_form: SettingsForm,
+    login_status: LoginStatus,
     menu: Option<ContextMenu>,
     /// What's being renamed in the sidebar, and the field for it.
     renaming: Option<Renaming>,
@@ -223,6 +224,7 @@ impl AstryxApp {
             block_check,
             admin: admin::ServerAdmin::new(window, cx),
             settings_form,
+            login_status: LoginStatus::Checking,
             menu: None,
             renaming: None,
             home_scroll: ScrollHandle::new(),
@@ -266,6 +268,13 @@ impl AstryxApp {
         if app.store.dev_mode {
             app.set_dev_mode(true, cx);
         }
+        app.update_login(crate::startup::Request::Launch(app.store.open_at_login), cx);
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && this.source == Source::Settings {
+                this.refresh_login(cx);
+            }
+        })
+        .detach();
         app.watch_system_proxy(cx);
         app.check_helper(cx);
         // Render saved profiles immediately. The last refresh schedules DNS once.

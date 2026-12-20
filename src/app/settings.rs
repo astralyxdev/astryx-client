@@ -9,10 +9,17 @@ use super::{AstryxApp, Source, layout};
 use crate::log;
 use crate::proxy::settings::{CoreSettings, LogLevel, Override, parse_list};
 use crate::proxy::xcore;
+use crate::startup::{self, Request, Status};
 use gpui_kit::controls::switch;
 use crate::theme::{self, color};
 use crate::ui::text_input::{InputEvent, TextInput};
 use crate::ui::{ButtonKind, Icon, button, caption, icon, icon_text_button};
+
+pub(super) enum LoginStatus {
+    Checking,
+    Ready(Status),
+    Failed(Request, String),
+}
 
 /// The text fields of the Settings page.
 pub struct SettingsForm {
@@ -73,9 +80,89 @@ impl SettingsForm {
 impl AstryxApp {
     pub(super) fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.source = Source::Settings;
+        self.refresh_login(cx);
         self.check_helper(cx);
         self.refresh_xray_version(cx);
         cx.notify();
+    }
+
+    pub(super) fn refresh_login(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.login_status, LoginStatus::Ready(_)) {
+            self.update_login(Request::Refresh, cx);
+        }
+    }
+
+    pub(super) fn update_login(&mut self, request: Request, cx: &mut Context<Self>) {
+        self.login_status = LoginStatus::Checking;
+        let task = cx.background_executor().spawn(async move { startup::update(request) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.login_status = match result {
+                    Ok(status) => {
+                        let enabled = status == Status::Enabled;
+                        if status != Status::Unavailable && this.store.open_at_login != Some(enabled) {
+                            this.store.open_at_login = Some(enabled);
+                            this.save();
+                        }
+                        LoginStatus::Ready(status)
+                    }
+                    Err(error) => {
+                        log::warn("startup", &error);
+                        LoginStatus::Failed(request, error)
+                    }
+                };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn startup_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let title = "Open at login";
+        let control = match &self.login_status {
+            LoginStatus::Checking => row(
+                title,
+                "Checking your login settings…",
+                gpui_kit::controls::spinner("startup", 16.).into_any_element(),
+            ),
+            LoginStatus::Ready(Status::Unavailable) => row(
+                title,
+                "Open the installed version of Astryx to change this setting.",
+                caption("Unavailable").into_any_element(),
+            ),
+            #[cfg(target_os = "macos")]
+            LoginStatus::Ready(Status::NeedsApproval) => row(
+                title,
+                "Allow Astryx in System Settings to open it at login.",
+                button("login-items", "Login Items", ButtonKind::Secondary)
+                    .on_click(|_, _, _| startup::open_login_settings())
+                    .into_any_element(),
+            ),
+            LoginStatus::Ready(status) => {
+                let enabled = *status == Status::Enabled;
+                switch_row(
+                    "open-at-login",
+                    title,
+                    "Open Astryx when you sign in to this computer.",
+                    enabled,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.update_login(Request::Set(!enabled), cx)),
+                )
+            }
+            LoginStatus::Failed(request, error) => {
+                let retry = *request;
+                row_owned(
+                    title,
+                    format!("Couldn't update the login item. {error}"),
+                    button("retry-startup", "Retry", ButtonKind::Secondary)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.update_login(retry, cx)))
+                        .into_any_element(),
+                )
+            }
+        };
+        section("Startup", "You choose when to connect to a server.", vec![control])
     }
 
     fn refresh_xray_version(&mut self, cx: &mut Context<Self>) {
@@ -567,6 +654,7 @@ impl AstryxApp {
                             .gap(px(24.))
                             .children(pending)
                             .child(self.appearance_section(cx))
+                            .child(self.startup_section(cx))
                             .child(mode)
                             .child(local)
                             .child(servers)

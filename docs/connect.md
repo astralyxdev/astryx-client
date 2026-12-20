@@ -56,6 +56,17 @@ For a connection that works in the browser but misses another app, check
 - In **Settings → Appearance**, pick the accent and icon separately. The running app
   uses the selected icon in the macOS Dock or Windows window. The packaged icon stays green.
 
+## Open at login
+
+The first time you run the installed app, Astryx enables **Settings → Startup → Open at login**
+for your user account. Turn it off there to start Astryx manually. Opening the app leaves
+the proxy disconnected until you choose **Connect**.
+
+- **macOS** · Move Astryx to Applications before opening it. If macOS asks for approval,
+  choose **Login Items** in Astryx settings and allow Astryx in System Settings.
+- **Windows** · Keep the executable in a permanent folder. If Windows has disabled
+  Astryx under **Settings → Apps → Startup**, enable it there too.
+
 ## Local data
 
 > [!IMPORTANT]
