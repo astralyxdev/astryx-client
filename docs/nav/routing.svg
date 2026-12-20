@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="136" height="38" viewBox="0 0 136 38" role="img" aria-label="Traffic rules">
+  <style>
+    :root { --ink:#101519; --signal:#93ff39; --line:#364247; --paper:#f4f7fa }
+    text { font:600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif }
+  </style>
+  <rect x=".5" y=".5" width="135" height="37" rx="9" fill="var(--ink)" stroke="var(--line)"/>
+  <path transform="translate(15 10) scale(.75)" fill="none" stroke="var(--signal)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M5 19v-3c0-6 13-2 13-10M5 3v16m9-12 4-4 4 4M2 6l3-3 3 3"/>
+  <text x="41" y="24" fill="var(--paper)">Traffic rules</text>
+</svg>

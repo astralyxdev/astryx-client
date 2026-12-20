@@ -43,24 +43,30 @@ Suppose you want to use your server for `example.com` and its subdomains, block
 
 ## Choose a server for each site
 
-Start a new rule set and draw three branches from **Traffic**. For each branch,
-click **+**, choose **Exact domain** and enter the hostname. Click **+** on
-the condition to choose where that site's traffic goes.
+Suppose you have saved servers in Amsterdam and Tokyo. You want each to handle
+one site, while a third site always sees your regular IP address.
 
-| Exact domain | Choose this result | Destination |
-| --- | --- | --- |
-| `a.com` | **Choose server…** → Server A | Server A stays selected when you switch connections. |
-| `b.com` | **Choose server…** → Server B | Server B can belong to a different subscription. |
-| `c.com` | **Direct** | The site uses your regular connection. |
+![Work goes through Amsterdam, video through Tokyo and banking goes direct.](routes.svg)
+
+Start a new rule set. For each row below, click **+** beside **Traffic**, select
+**Exact domain** and add the hostname. Click **+** on the condition to set its
+destination. Replace the sample hostnames and servers with your own.
+
+| Exact domain | Result |
+| --- | --- |
+| `work.example` | **Choose server…** → Amsterdam |
+| `video.example` | **Choose server…** → Tokyo |
+| `bank.example` | **Direct** |
 
 Search by server name, subscription, protocol or address. Manual servers appear
-in the same picker. Choose **Domain + subdomains** to include hosts like
-`www.a.com`.
+in the same picker. You can pick servers from different subscriptions.
+Choose **Domain + subdomains** to include hosts like `www.work.example`.
 
-Select **Traffic** to set **Everything else**. **Proxy** follows the active
-connection. **Choose server…** pins the fallback too. Click **Use rules**
-and connect to a server. In TUN mode, update the network helper in **Settings**
-if Astryx asks.
+Select **Traffic** and set **Everything else** to **Proxy**. Click **Use rules**
+and connect to Frankfurt. Requests that reach this fallback go through Frankfurt.
+The three routes above stay the same even when you switch connections.
+To pin the fallback too, select **Choose server…** under **Everything else**.
+In TUN mode, update the network helper in **Settings** if Astryx asks.
 
 Click a result and choose **Change server…** to replace its destination.
 All wires entering that result share the change. To change one branch independently,

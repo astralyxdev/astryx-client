@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300" role="img" aria-labelledby="title description">
+  <title id="title">Three sites, three routes</title>
+  <desc id="description">Astryx sends work.example to Amsterdam, video.example to Tokyo and bank.example directly to the internet.</desc>
+  <style>
+    :root {
+      --base:#080e12; --ink:#f2f6f7; --grid:#27333b; --rim:#44525a;
+      --work:#a1ff50; --video:#69dcff; --direct:#ced6e2; --symbol:#92ff38;
+      --hub:#0c1419; --font:-apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    }
+    @media (prefers-color-scheme:light) {
+      :root {
+        --base:#f3f7fa; --ink:#101c24; --grid:#d0dde5; --rim:#afc4ce;
+        --work:#287000; --video:#006da0; --direct:#4b5467;
+      }
+    }
+    text { font:600 27px var(--font); fill:var(--ink); letter-spacing:-.6px }
+    .work { color:var(--work) }
+    .video { color:var(--video) }
+    .direct { color:var(--direct) }
+    .line, .trace { stroke:currentColor; stroke-width:2.5; fill:none }
+    .line { opacity:.5 }
+    .trace { stroke-dasharray:6 94; stroke-width:5; stroke-linecap:round }
+    @media (prefers-reduced-motion:no-preference) {
+      .trace { animation:route 4.8s linear infinite }
+      .video .trace { animation-delay:-3.2s }
+      .direct .trace { animation-delay:-1.6s }
+    }
+    @keyframes route { to { stroke-dashoffset:-100 } }
+  </style>
+  <defs>
+    <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="10" r="1.25" fill="var(--grid)"/>
+    </pattern>
+    <linearGradient id="fade">
+      <stop offset=".23" stop-color="var(--base)"/>
+      <stop offset=".4" stop-color="var(--base)" stop-opacity="0"/>
+      <stop offset=".63" stop-color="var(--base)" stop-opacity="0"/>
+      <stop offset=".77" stop-color="var(--base)"/>
+    </linearGradient>
+    <g id="ends" stroke="currentColor">
+      <circle cx="285" r="6" stroke-width="3" fill="var(--base)"/>
+      <path d="M673 -7 682 0 673 7" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    </g>
+    <path id="north" pathLength="100" d="M291 60H347C410 60 375 123 455 123H505C585 123 550 60 613 60H681"/>
+    <path id="middle" pathLength="100" d="M291 150H681"/>
+    <path id="south" pathLength="100" d="M291 240H347C410 240 375 177 455 177H505C585 177 550 240 613 240H681"/>
+  </defs>
+  <rect width="958" height="298" x="1" y="1" rx="22" fill="var(--base)"/>
+  <rect width="958" height="298" x="1" y="1" rx="22" fill="url(#grid)"/>
+  <rect width="958" height="298" x="1" y="1" rx="22" fill="url(#fade)" stroke="var(--grid)" stroke-width="2"/>
+  <g stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <g class="work" stroke="currentColor">
+      <rect x="38" y="49" width="32" height="25" rx="4"/>
+      <path d="M48 49V45Q48 42 51 42H57Q60 42 60 45V49M38 57Q54 66 70 57M54 59V64"/>
+      <path d="M717 75V52H721V47H725V42H730V47H734V52H738V75M712 75H750M738 58 744 53 750 58V75M725 75V67H730V75M723 56V58M732 56V58M744 62V64M744 69V71"/>
+    </g>
+    <g class="video" stroke="currentColor">
+      <rect x="37" y="137" width="34" height="26" rx="6"/>
+      <path d="M51 144 60 150 51 156Z" fill="currentColor"/>
+      <path d="M713 134Q732 138 751 134M715 139Q732 143 749 139M715 148H749M723 141 721 167M741 141 743 167M732 141V148M718 167H724M740 167H746"/>
+    </g>
+    <g class="direct" stroke="currentColor">
+      <path d="M37 235 54 224 71 235ZM41 241V250M50 241V250M58 241V250M67 241V250M37 256H71"/>
+      <circle cx="732" cy="240" r="16"/>
+      <ellipse cx="732" cy="240" rx="7" ry="16"/>
+      <path d="M716 240H748"/>
+    </g>
+  </g>
+  <text x="88" y="69">work.example</text>
+  <text x="88" y="159">video.example</text>
+  <text x="88" y="249">bank.example</text>
+  <text x="767" y="69">Amsterdam</text>
+  <text x="767" y="159">Tokyo</text>
+  <text x="767" y="249">Direct</text>
+  <g class="work">
+    <use class="line" href="#north"/><use class="trace" href="#north"/>
+    <use href="#ends" y="60"/>
+  </g>
+  <g class="video">
+    <use class="line" href="#middle"/><use class="trace" href="#middle"/>
+    <use href="#ends" y="150"/>
+  </g>
+  <g class="direct">
+    <use class="line" href="#south"/><use class="trace" href="#south"/>
+    <use href="#ends" y="240"/>
+  </g>
+  <circle cx="480" cy="150" r="69" fill="none" stroke="var(--rim)" stroke-dasharray="2 6" stroke-width="2"/>
+  <circle cx="480" cy="150" r="58" fill="var(--hub)" stroke="var(--rim)" stroke-width="2"/>
+  <path fill="var(--symbol)" fill-rule="evenodd" transform="translate(418.56 87.5) scale(.12)"
+        d="M512 236C580 272 652 292 736 298C748 300 756 310 756 322V520C756 650 660 744 520 806C514 809 510 809 504 806C364 744 268 650 268 520V322C268 310 276 300 288 298C372 292 444 272 512 236Z
+           M546 338 398 566H490L456 712 626 466H530L580 338Z"/>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="136" height="38" viewBox="0 0 136 38" role="img" aria-label="Build Astryx">
+  <style>
+    :root { --ink:#101519; --signal:#93ff39; --line:#364247; --paper:#f4f7fa }
+    text { font:600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif }
+  </style>
+  <rect x=".5" y=".5" width="135" height="37" rx="9" fill="var(--signal)" stroke="var(--signal)"/>
+  <path transform="translate(14 10) scale(.75)" fill="none" stroke="var(--ink)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M4 5l7 7-7 7m9-1h7"/>
+  <text x="40" y="24" fill="var(--ink)">Build Astryx</text>
+</svg>

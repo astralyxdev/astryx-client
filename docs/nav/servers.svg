@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="136" height="38" viewBox="0 0 136 38" role="img" aria-label="Self-host">
+  <style>
+    :root { --ink:#101519; --signal:#93ff39; --line:#364247; --paper:#f4f7fa }
+    text { font:600 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif }
+  </style>
+  <rect x=".5" y=".5" width="135" height="37" rx="9" fill="var(--ink)" stroke="var(--line)"/>
+  <path transform="translate(22 10) scale(.75)" fill="none" stroke="var(--signal)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M4 3h16q1 0 1 1v5q0 1-1 1H4q-1 0-1-1V4q0-1 1-1ZM4 14h16q1 0 1 1v5q0 1-1 1H4q-1 0-1-1v-5q0-1 1-1ZM7 6.5h.5M7 17.5h.5"/>
+  <text x="48" y="24" fill="var(--paper)">Self-host</text>
+</svg>
