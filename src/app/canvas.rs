@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use super::AstryxApp;
+use super::rule_server::Pick;
 use super::menu::{self, MenuEntry};
 use crate::apps;
 use crate::proxy::rules::{Action, Graph, Match, Node, NodeKind, TRAFFIC};
@@ -35,7 +36,7 @@ const WARNING: u32 = 0xe8b04a;
 
 enum Drag {
     Pan { mouse: Point<Pixels>, pan: Point<Pixels> },
-    Node { id: String, grab: (f32, f32), before: Vec<String> },
+    Node { id: String, grab: (f32, f32), before: Vec<(Vec<String>, Action)> },
     Wire { from: String, cursor: Point<Pixels> },
 }
 
@@ -113,6 +114,7 @@ pub fn node_size(node: &Node) -> (f32, f32) {
             let rows = values.len().clamp(1, MAX_ROWS) + usize::from(values.len() > MAX_ROWS);
             (CONDITION_WIDTH, HEADER + rows as f32 * ROW + 12.)
         }
+        NodeKind::Result { action: Action::Server(_) } => (204., 52.),
         NodeKind::Result { .. } => (RESULT_WIDTH, 52.),
     }
 }
@@ -139,7 +141,7 @@ pub fn match_icon(kind: Match) -> Icon {
 
 pub fn action_color(action: Action) -> Hsla {
     match action {
-        Action::Proxy => color(theme::accent()),
+        Action::Proxy | Action::Server(_) => color(theme::accent()),
         Action::Direct => color(0x7fb2f0),
         Action::Block => color(theme::DANGER),
     }
@@ -148,6 +150,7 @@ pub fn action_color(action: Action) -> Hsla {
 fn action_icon(action: Action) -> Icon {
     match action {
         Action::Proxy => Icon::Zap,
+        Action::Server(_) => Icon::Server,
         Action::Direct => Icon::Globe,
         Action::Block => Icon::X,
     }
@@ -261,12 +264,15 @@ impl AstryxApp {
         }
         entries.push(MenuEntry::Separator);
         entries.push(menu::label("Result"));
-        for action in Action::ALL {
+        for action in Action::BUILT_IN {
             let from = from.clone();
             entries.push(menu::item(action.label(), action_icon(action), move |this, window, cx| {
                 this.add_node_after(from.clone(), NodeKind::Result { action }, at, window, cx);
             }));
         }
+        entries.push(menu::item("Choose server…", Icon::Server, move |this, window, cx| {
+            this.open_rule_picker(Pick::Add { from: from.clone(), at }, window, cx);
+        }));
         entries
     }
 
@@ -281,6 +287,9 @@ impl AstryxApp {
                         this.set_fallback(action, cx)
                     }));
                 }
+                entries.push(menu::item("Choose server…", Icon::Server, move |this, window, cx| {
+                    this.open_rule_picker(Pick::Edit(TRAFFIC.into()), window, cx);
+                }));
                 return entries;
             }
             NodeKind::Condition { negate, .. } => {
@@ -301,7 +310,11 @@ impl AstryxApp {
             }
             NodeKind::Result { action } => {
                 entries.push(menu::label("Result"));
-                for other in Action::ALL.into_iter().filter(|a| a != action) {
+                let change = id.clone();
+                entries.push(menu::item("Choose server…", Icon::Server, move |this, window, cx| {
+                    this.open_rule_picker(Pick::Edit(change.clone()), window, cx);
+                }));
+                for other in Action::BUILT_IN.into_iter().filter(|a| a != action) {
                     let change = id.clone();
                     entries.push(menu::item(
                         format!("Change to {}", other.label()),
@@ -446,7 +459,7 @@ impl AstryxApp {
         };
         let (x, y) = self.canvas.to_world(event.position);
         let grab = (x - node.x, y - node.y);
-        let before = self.editing_graph().map(Graph::compile).unwrap_or_default();
+        let before = self.editing_graph().map(Graph::path_order).unwrap_or_default();
         self.canvas.drag = Some(Drag::Node {
             id: id.to_string(),
             grab,
@@ -500,7 +513,7 @@ impl AstryxApp {
             Drag::Pan { .. } => {}
             Drag::Node { before, .. } => {
                 // Moving a node can change which branch is tried first.
-                let after = self.editing_graph().map(Graph::compile).unwrap_or_default();
+                let after = self.editing_graph().map(Graph::path_order).unwrap_or_default();
                 if after != before {
                     self.graph_changed(cx);
                 } else {
@@ -861,7 +874,8 @@ impl AstryxApp {
                             div()
                                 .text_color(action_color(fallback))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(fallback.label()),
+                                .truncate()
+                                .child(self.route_name(fallback)),
                         ),
                 ),
             NodeKind::Condition { kind, values, negate } => {
@@ -974,6 +988,7 @@ impl AstryxApp {
             }
             NodeKind::Result { action } => div()
                 .h_full()
+                .px(z(10.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -984,7 +999,9 @@ impl AstryxApp {
                         .text_size(z(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(action_color(*action))
-                        .child(action.label()),
+                        .min_w_0()
+                        .truncate()
+                        .child(self.route_name(*action)),
                 ),
         };
 
@@ -1227,10 +1244,10 @@ fn paint_grid(bounds: gpui::Bounds<Pixels>, pan: Point<Pixels>, zoom: f32, windo
 }
 
 /// A node in a few words: "Domain + subdomains: 2ip.ru +3".
-pub fn node_summary(node: &Node) -> String {
+pub fn node_summary(node: &Node, app: &AstryxApp) -> String {
     match &node.kind {
         NodeKind::Traffic => "Traffic".into(),
-        NodeKind::Result { action } => action.label().into(),
+        NodeKind::Result { action } => app.route_name(*action),
         NodeKind::Condition { kind, values, negate } => {
             let first = values
                 .first()

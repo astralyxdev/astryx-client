@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::engine::Engine;
 use super::settings::CoreSettings;
 use super::link::Connection;
-use super::rules::RuleSet;
+use super::rules::Routes;
 use crate::log;
 
 #[cfg(target_os = "macos")]
@@ -41,13 +41,13 @@ pub enum Request {
     Hello,
     Start {
         server: Connection,
-        rules: Option<RuleSet>,
+        rules: Option<Routes>,
         #[serde(default)]
         settings: CoreSettings,
     },
     Reload {
         server: Connection,
-        rules: Option<RuleSet>,
+        rules: Option<Routes>,
         #[serde(default)]
         settings: CoreSettings,
     },
@@ -67,6 +67,8 @@ pub struct Response {
     /// The protocol it speaks (it must match to be used).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol: Option<u32>,
+    #[serde(default)]
+    pub supports_server_rules: bool,
 }
 
 /// A fingerprint of this executable: the app and its helper must match.
@@ -117,6 +119,7 @@ fn respond(request: Request, id: u64) -> Response {
         Request::Hello => Response {
             build: Some(build_id()),
             protocol: Some(PROTOCOL),
+            supports_server_rules: true,
             ..Default::default()
         },
         Request::Start { server, rules, settings } => {
@@ -192,6 +195,12 @@ impl Client {
 
     /// Sends a request and waits for its answer; the helper's error comes back as Err.
     pub fn call(&mut self, request: &Request) -> Result<Response, String> {
+        if let Request::Start { rules: Some(routes), .. } | Request::Reload { rules: Some(routes), .. } = request
+            && routes.set.has_server_actions()
+            && !self.call(&Request::Hello)?.supports_server_rules
+        {
+            return Err("Update the network helper in Settings to use specific servers in TUN rules.".into());
+        }
         let mut text = serde_json::to_string(request).map_err(|e| e.to_string())?;
         text.push('\n');
         self.writer

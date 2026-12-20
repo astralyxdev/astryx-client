@@ -41,6 +41,39 @@ Suppose you want to use your server for `example.com` and its subdomains, block
 > The first matching path wins. If the broader rule sits above the exception,
 > `stats.example.com` will go through the proxy. The numbers on the wires show the order.
 
+## Choose a server for each site
+
+Start a new rule set and draw three branches from **Traffic**. For each branch,
+click **+**, choose **Exact domain** and enter the hostname. Click **+** on
+the condition to choose where that site's traffic goes.
+
+| Exact domain | Choose this result | Destination |
+| --- | --- | --- |
+| `a.com` | **Choose server…** → Server A | Server A stays selected when you switch connections. |
+| `b.com` | **Choose server…** → Server B | Server B can belong to a different subscription. |
+| `c.com` | **Direct** | The site uses your regular connection. |
+
+Search by server name, subscription, protocol or address. Manual servers appear
+in the same picker. Choose **Domain + subdomains** to include hosts like
+`www.a.com`.
+
+Select **Traffic** to set **Everything else**. **Proxy** follows the active
+connection. **Choose server…** pins the fallback too. Click **Use rules**
+and connect to a server. In TUN mode, update the network helper in **Settings**
+if Astryx asks.
+
+Click a result and choose **Change server…** to replace its destination.
+All wires entering that result share the change. To change one branch independently,
+give it a separate result.
+
+Rules that use the same server share its connection setup. Each distinct server
+that needs Xray or mihomo can start another local process while the rules are active.
+
+> [!IMPORTANT]
+> If a pinned server disappears from your library, Astryx blocks matching traffic.
+> A server with the same display name cannot take its place. Choose another server
+> or change the result to **Proxy**, **Direct** or **Block**.
+
 ## Match the right traffic
 
 | Condition | Example |

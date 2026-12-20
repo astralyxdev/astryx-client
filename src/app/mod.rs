@@ -23,6 +23,7 @@ mod menus;
 mod rename;
 mod settings;
 mod rules;
+mod rule_server;
 mod tools;
 
 use std::collections::{HashMap, HashSet};
@@ -481,7 +482,7 @@ impl AstryxApp {
                 }
                 match result {
                     Ok(fetched) => {
-                        this.store.apply(&id, fetched);
+                        this.edit_servers(|store| store.apply(&id, fetched), cx);
                         this.refresh_dirty = true;
                     }
                     Err(error) => {
@@ -515,7 +516,7 @@ impl AstryxApp {
         if let Some(s) = self.store.subscription(id) {
             log::info("app", format!("removed subscription “{}”", s.name));
         }
-        self.store.remove_subscription(id);
+        self.edit_servers(|store| store.remove_subscription(id), cx);
         self.errors.remove(id);
         if self.updating.remove(id) && self.updating.is_empty() {
             self.refresh_dirty = false;
@@ -630,6 +631,8 @@ impl Render for AstryxApp {
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
                 if this.menu.is_some() {
                     this.close_menu(cx);
+                } else if this.rules_editor.server_picker.is_some() {
+                    this.close_rule_picker(window, cx);
                 } else if this.adding {
                     this.close_add(window, cx);
                 } else if this.source == Source::Tool(Tool::Admin) {
@@ -640,6 +643,9 @@ impl Render for AstryxApp {
                 }
             }))
             .on_action(cx.listener(|this, _: &DeleteNode, window, cx| {
+                if this.rules_editor.server_picker.is_some() {
+                    return;
+                }
                 if let Some((from, to)) = this.canvas.selected_edge.clone() {
                     this.delete_edge(&from, &to, cx);
                 } else if let Some(id) = this.canvas.selected.clone() {
@@ -664,6 +670,7 @@ impl Render for AstryxApp {
             )
             .children(self.render_footer(cx))
             .when(self.adding, |root| root.child(self.render_add_dialog(f32::from(window.viewport_size().height) < 585., cx)))
+            .children(self.render_rule_picker(cx))
             .children(self.render_menu(cx))
             .children(self.render_helper_prompt(cx))
     }

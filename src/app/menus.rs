@@ -103,7 +103,7 @@ impl AstryxApp {
             let remove = server.id.clone();
             entries.push(MenuEntry::Separator);
             entries.push(menu::danger("Remove", Icon::Trash, move |this, _, cx| {
-                this.store.remove_manual(&remove);
+                this.edit_servers(|store| store.remove_manual(&remove), cx);
                 this.save();
                 cx.notify();
             }));

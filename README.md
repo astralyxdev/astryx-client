@@ -78,8 +78,9 @@ Want to route just one site through your server? Choose **New rule set** and con
 **Traffic** → **Domain + subdomains** (`example.com`) → **Proxy**.
 Set **Everything else** to **Direct** and click **Use rules**.
 
-You can also match an app, a wildcard or an IP range. The [routing guide](docs/routing.md)
-shows how to block one subdomain while keeping the rest of the site on the proxy.
+To route different sites through different servers, click **+** on each condition
+and select **Choose server…**. Pick a subscription or manual server for each site.
+The [routing guide](docs/routing.md#choose-a-server-for-each-site) walks through a three-site example.
 
 ## Build from source
 

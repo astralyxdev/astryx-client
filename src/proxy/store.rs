@@ -15,7 +15,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::link::Connection;
-use super::rules::RuleSet;
+use super::rules::{Routes, RuleSet};
 use crate::log;
 use super::subscription::{Fetched, Usage};
 
@@ -183,6 +183,30 @@ impl Store {
     pub fn active_rule_set(&self) -> Option<&RuleSet> {
         let id = self.active_rules.as_deref()?;
         self.rule_sets.iter().find(|r| r.id == id)
+    }
+
+    /// Snapshot just the referenced servers before leaving the UI thread.
+    pub fn active_routes(&self) -> Option<Routes> {
+        let set = self.active_rule_set()?;
+        Some(Routes { set: set.clone(), servers: self.rule_servers(set) })
+    }
+
+    pub fn rule_servers(&self, set: &RuleSet) -> Vec<Connection> {
+        let ids = set.server_ids();
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let mut servers: Vec<_> = self.servers()
+            .filter(|s| s.id.parse().is_ok_and(|id: uuid::Uuid| ids.contains(&id)))
+            .cloned()
+            .collect();
+        servers.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        servers
+    }
+
+    pub fn rule_server(&self, id: uuid::Uuid) -> Option<&Connection> {
+        let id = id.to_string();
+        self.servers().find(|s| s.id == id)
     }
 
     pub fn subscription(&self, id: &str) -> Option<&Subscription> {

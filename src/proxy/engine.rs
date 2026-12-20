@@ -13,7 +13,7 @@ use super::settings::CoreSettings;
 use super::http_bridge::{self, Bridge};
 use super::link::Connection;
 use super::outbound::{self, Outbound, PROXY};
-use super::rules::{self, RuleSet};
+use super::rules::{self, Routes};
 use crate::log;
 
 /// How long the core gets to open its port.
@@ -48,19 +48,7 @@ pub fn probe(port: u16) -> Result<Exit, String> {
     // A tunnel through the server (the core answers 502 when it can't make one).
     let connect = format!("CONNECT {PROBE_HOST}:443 HTTP/1.1\r\nHost: {PROBE_HOST}:443\r\n\r\n");
     stream.write_all(connect.as_bytes()).map_err(|e| e.to_string())?;
-    let mut head = Vec::new();
-    let mut byte = [0u8; 1];
-    while !head.ends_with(b"\r\n\r\n") {
-        match stream.read(&mut byte) {
-            Ok(1) => head.push(byte[0]),
-            Ok(_) => return Err("the core closed the connection".into()),
-            Err(e) => return Err(format!("no answer through the server ({e})")),
-        }
-        if head.len() > 8192 {
-            return Err("the core's answer was too long".into());
-        }
-    }
-    let status = String::from_utf8_lossy(&head).lines().next().unwrap_or_default().to_string();
+    let status = connect_status(&mut stream)?;
     if !status.contains(" 200") {
         return Err(if status.contains(" 502") {
             "couldn't reach the internet through the server".into()
@@ -113,6 +101,52 @@ pub fn probe(port: u16) -> Result<Exit, String> {
     Ok(exit)
 }
 
+/// The TLS client sends the first tunnel bytes, so the proxy's answer ends
+/// at the blank line. Read in chunks instead of making a syscall per byte.
+fn connect_status(reader: &mut impl std::io::Read) -> Result<String, String> {
+    let mut head = [0; 8192];
+    let mut used: usize = 0;
+    while used < head.len() {
+        let start = used.saturating_sub(3);
+        let count = reader.read(&mut head[used..]).map_err(|e| format!("no answer through the server ({e})"))?;
+        if count == 0 {
+            return Err("the core closed the connection".into());
+        }
+        used += count;
+        if head[start..used].windows(4).any(|w| w == b"\r\n\r\n") {
+            return Ok(String::from_utf8_lossy(&head[..used]).lines().next().unwrap_or_default().into());
+        }
+    }
+    Err("the core's answer was too long".into())
+}
+
+/// Check fast local startups promptly, then back off for slower machines.
+pub(super) fn wait_for_port(
+    port: u16,
+    timeout: Duration,
+    timeout_error: &str,
+    mut exited: impl FnMut() -> Option<String>,
+) -> Result<(), String> {
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let deadline = Instant::now() + timeout;
+    let mut delay = Duration::from_millis(2);
+    loop {
+        if let Some(error) = exited() {
+            return Err(error);
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(timeout_error.into());
+        }
+        let next = Instant::now() + delay;
+        if TcpStream::connect_timeout(&address, delay.min(remaining)).is_ok() {
+            return Ok(());
+        }
+        std::thread::sleep(next.min(deadline).saturating_duration_since(Instant::now()));
+        delay = (delay * 2).min(Duration::from_millis(40));
+    }
+}
+
 pub struct Engine {
     pub port: u16,
     /// Capturing all traffic through a TUN interface (needs root).
@@ -123,55 +157,83 @@ pub struct Engine {
     secret: String,
     token: CancellationToken,
     thread: Option<JoinHandle<()>>,
-    bridge: Option<Bridge>,
+    bridges: Vec<Bridge>,
 }
 
-/// The core's config for a server and rules, plus the HTTP bridge it needs
-/// (for HTTP(S) servers).
+#[derive(Default)]
+struct Outbounds {
+    proxies: Vec<serde_json::Value>,
+    groups: Vec<serde_json::Value>,
+    bridges: Vec<Bridge>,
+}
+
+impl Outbounds {
+    fn add(&mut self, server: &Connection, name: &str, settings: &CoreSettings) -> Result<(), String> {
+        let mut entry = match outbound::outbound(server)? {
+            Outbound::Core(entry) => entry,
+            Outbound::Group(members) => {
+                let mut names = Vec::new();
+                for (i, mut member) in members.into_iter().enumerate() {
+                    let tag = format!("{name}-{}", i + 1);
+                    settings.apply_to_outbound(&mut member);
+                    member["name"] = json!(tag);
+                    names.push(tag);
+                    self.proxies.push(member);
+                }
+                self.groups.push(json!({
+                    "name": name, "type": "url-test", "proxies": names,
+                    "url": "https://www.gstatic.com/generate_204",
+                    "interval": 120, "tolerance": 50, "lazy": false,
+                }));
+                return Ok(());
+            }
+            Outbound::Http(http) => {
+                let bridge = http_bridge::start(http)?;
+                let port = bridge.port;
+                self.bridges.push(bridge);
+                json!({"type": "socks5", "server": "127.0.0.1", "port": port, "udp": false})
+            }
+        };
+        settings.apply_to_outbound(&mut entry);
+        entry["name"] = json!(name);
+        self.proxies.push(entry);
+        Ok(())
+    }
+}
+
 fn build_config(
     server: &Connection,
-    rules: Option<&RuleSet>,
+    rules: Option<&Routes>,
     port: u16,
     controller: u16,
     secret: &str,
     tun: bool,
     settings: &CoreSettings,
-) -> Result<(serde_json::Value, Option<Bridge>), String> {
-    let mut group: Vec<serde_json::Value> = Vec::new();
-    let (mut proxy, bridge) = match outbound::outbound(server)? {
-        Outbound::Core(entry) => (entry, None),
-        Outbound::Group(members) => {
-            group = members;
-            (serde_json::Value::Null, None)
+) -> Result<(serde_json::Value, Vec<Bridge>), String> {
+    let mut outbounds = Outbounds::default();
+    outbounds.add(server, PROXY, settings)?;
+    let mut names = std::collections::HashMap::new();
+    if let Some(routes) = rules {
+        for pinned in &routes.servers {
+            let id = uuid::Uuid::parse_str(&pinned.id).map_err(|_| "invalid rule server ID")?;
+            if pinned.id == server.id {
+                names.insert(id, PROXY.to_string());
+            } else {
+                // User and provider labels may be duplicates or contain rule syntax.
+                let name = format!("SERVER-{}", id.simple());
+                outbounds.add(pinned, &name, settings).map_err(|e| format!("{}: {e}", pinned.name))?;
+                names.insert(id, name);
+            }
         }
-        Outbound::Http(http) => {
-            let bridge = http_bridge::start(http)?;
-            let entry = json!({
-                "name": PROXY,
-                "type": "socks5",
-                "server": "127.0.0.1",
-                "port": bridge.port,
-                "udp": false,
-            });
-            (entry, Some(bridge))
-        }
-    };
-    settings.apply_to_outbound(&mut proxy);
-    for member in group.iter_mut() {
-        settings.apply_to_outbound(member);
     }
-    let mut rule_lines = rules::core_rules(rules);
-    // Local traffic stays local, ahead of the user's rules.
-    for (i, line) in settings.leading_rules().into_iter().enumerate() {
-        rule_lines.insert(i, line);
-    }
+    let mut rule_lines = rules::core_rules(rules.map(|r| &r.set), &names, settings.leading_rules());
     // The connection check always goes through the server, whatever the rules say.
     rule_lines.insert(0, format!("DOMAIN,{PROBE_HOST},{PROXY}"));
     log::debug(
         "engine",
         format!(
             "rules ({}): {}",
-            rules.map(|r| r.name.as_str()).unwrap_or("none, everything proxied"),
+            rules.map(|r| r.set.name.as_str()).unwrap_or("none, everything proxied"),
             rule_lines.join(" | ")
         ),
     );
@@ -184,27 +246,11 @@ fn build_config(
         "ipv6": true,
         "external-controller": format!("127.0.0.1:{controller}"),
         "secret": secret,
-        "proxies": [proxy],
+        "proxies": outbounds.proxies,
         "rules": rule_lines,
     });
-    if !group.is_empty() {
-        // Members as PROXY-1…n, and PROXY the group that picks among them:
-        // tested at once, then every two minutes; the fastest that answers.
-        let names: Vec<String> = (1..=group.len()).map(|i| format!("{PROXY}-{i}")).collect();
-        for (member, name) in group.iter_mut().zip(&names) {
-            member["name"] = json!(name);
-        }
-        config["proxies"] = json!(group);
-        config["proxy-groups"] = json!([{
-            "name": PROXY,
-            "type": "url-test",
-            "proxies": names,
-            "url": "https://www.gstatic.com/generate_204",
-            "interval": 120,
-            "tolerance": 50,
-            "lazy": false,
-        }]);
-        log::info("engine", format!("{} servers in the group, the core picks the fastest", names.len()));
+    if !outbounds.groups.is_empty() {
+        config["proxy-groups"] = serde_json::Value::Array(outbounds.groups);
     }
     if tun {
         // Every app's traffic, UDP included, through a utun interface; DNS
@@ -228,13 +274,13 @@ fn build_config(
         });
     }
     settings.apply_to_config(&mut config, tun);
-    Ok((config, bridge))
+    Ok((config, outbounds.bridges))
 }
 
 impl Engine {
     /// Blocking: starts the core and waits for its port to open.
     #[cfg(test)]
-    pub fn start(server: &Connection, rules: Option<&RuleSet>, tun: bool) -> Result<Engine, String> {
+    pub fn start(server: &Connection, rules: Option<&Routes>, tun: bool) -> Result<Engine, String> {
         Engine::start_with(server, rules, tun, &CoreSettings::default())
     }
 
@@ -242,7 +288,7 @@ impl Engine {
     /// its port to open.
     pub fn start_with(
         server: &Connection,
-        rules: Option<&RuleSet>,
+        rules: Option<&Routes>,
         tun: bool,
         settings: &CoreSettings,
     ) -> Result<Engine, String> {
@@ -256,7 +302,7 @@ impl Engine {
         };
         let controller = free_port()?;
         let secret = uuid::Uuid::new_v4().simple().to_string();
-        let (config, bridge) = build_config(server, rules, port, controller, &secret, tun, settings)?;
+        let (config, bridges) = build_config(server, rules, port, controller, &secret, tun, settings)?;
 
         let cwd = work_dir();
         std::fs::create_dir_all(&cwd).ok();
@@ -267,14 +313,9 @@ impl Engine {
             log_file: None,
             config_path: None,
         };
-        let (thread, token) = match clash_lib::start_scaffold_instance(options) {
-            Ok(started) => started,
-            Err(e) => {
-                bridge.map(Bridge::stop);
-                return Err(format!("the core rejected the config: {e}"));
-            }
-        };
-        let mut engine = Engine {
+        let (thread, token) = clash_lib::start_scaffold_instance(options)
+            .map_err(|e| format!("the core rejected the config: {e}"))?;
+        let engine = Engine {
             port,
             tun,
             settings: settings.clone(),
@@ -282,37 +323,26 @@ impl Engine {
             secret,
             token,
             thread: Some(thread),
-            bridge,
+            bridges,
         };
 
         let started = Instant::now();
-        let address = SocketAddr::from(([127, 0, 0, 1], port));
-        loop {
-            if TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok() {
-                log::info(
-                    "engine",
-                    format!("core listening on 127.0.0.1:{port} after {} ms", started.elapsed().as_millis()),
-                );
-                return Ok(engine);
-            }
-            let finished = engine.thread.as_ref().is_none_or(|t| t.is_finished());
-            if finished || started.elapsed() > START_TIMEOUT {
-                engine.stop();
-                return Err(if finished {
-                    "the core stopped while starting (see the logs)".into()
-                } else {
-                    "the core didn't start in time".into()
-                });
-            }
-            std::thread::sleep(Duration::from_millis(40));
-        }
+        wait_for_port(port, START_TIMEOUT, "the core didn't start in time", || {
+            engine.thread.as_ref().is_none_or(|t| t.is_finished())
+                .then(|| "the core stopped while starting (see the logs)".into())
+        })?;
+        log::info(
+            "engine",
+            format!("core listening on 127.0.0.1:{port} after {} ms", started.elapsed().as_millis()),
+        );
+        Ok(engine)
     }
 
     /// Blocking: swaps the running core to another server and/or rules on
     /// the same port, so the system proxy stays as it is. Open connections
     /// are closed first; apps reconnect at once and get the new routing.
     #[cfg(test)]
-    pub fn reload(&mut self, server: &Connection, rules: Option<&RuleSet>) -> Result<(), String> {
+    pub fn reload(&mut self, server: &Connection, rules: Option<&Routes>) -> Result<(), String> {
         let settings = self.settings.clone();
         self.reload_with(server, rules, &settings)
     }
@@ -321,11 +351,11 @@ impl Engine {
     pub fn reload_with(
         &mut self,
         server: &Connection,
-        rules: Option<&RuleSet>,
+        rules: Option<&Routes>,
         settings: &CoreSettings,
     ) -> Result<(), String> {
         let started = Instant::now();
-        let (config, bridge) =
+        let (config, bridges) =
             build_config(server, rules, self.port, self.controller, &self.secret, self.tun, settings)?;
         let closed = self.api("DELETE", "/connections", None);
         if let Err(e) = &closed {
@@ -333,13 +363,10 @@ impl Engine {
         }
         let body = json!({ "payload": config.to_string() }).to_string();
         if let Err(e) = self.api("PUT", "/configs?force=true", Some(body)) {
-            bridge.map(Bridge::stop);
             return Err(format!("the core couldn't reload: {e}"));
         }
         self.settings = settings.clone();
-        if let Some(old) = std::mem::replace(&mut self.bridge, bridge) {
-            old.stop();
-        }
+        self.bridges = bridges;
         log::info(
             "engine",
             format!("reloaded on 127.0.0.1:{} in {} ms", self.port, started.elapsed().as_millis()),
@@ -375,9 +402,7 @@ impl Engine {
         };
         self.token.cancel();
         thread.join().ok();
-        if let Some(bridge) = self.bridge.take() {
-            bridge.stop();
-        }
+        self.bridges.clear();
         log::debug("engine", format!("core on port {} stopped", self.port));
     }
 }
@@ -723,3 +748,6 @@ mod tests {
         assert!(failures.is_empty(), "{failures:#?}");
     }
 }
+
+#[cfg(test)]
+mod routing_tests;

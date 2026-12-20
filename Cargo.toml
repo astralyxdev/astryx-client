@@ -24,7 +24,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
 ureq = "3"
 url = "2"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "serde"] }
 webpki-roots = "1"
 futures = "0.3"
 # Downloaded cores: checked and unpacked in-process, the same on every OS.

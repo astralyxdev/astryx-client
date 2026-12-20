@@ -1,6 +1,7 @@
 //! The app's log: what developer mode shows. Written from any thread, kept
 //! in memory (the newest `CAPACITY` lines) and echoed to stderr.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -36,7 +37,7 @@ pub struct Entry {
 }
 
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
-static ENTRIES: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+static ENTRIES: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
 static VERSION: AtomicU64 = AtomicU64::new(0);
 
 pub fn write(level: Level, target: &'static str, message: impl Into<String>) {
@@ -49,9 +50,9 @@ pub fn write(level: Level, target: &'static str, message: impl Into<String>) {
     eprintln!("{:>10.3} {:<5} {}: {}", entry.at.as_secs_f64(), level.label(), target, entry.message);
     let mut entries = ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
     if entries.len() >= CAPACITY {
-        entries.remove(0);
+        entries.pop_front();
     }
-    entries.push(entry);
+    entries.push_back(entry);
     VERSION.fetch_add(1, Ordering::Relaxed);
 }
 
@@ -77,7 +78,7 @@ pub fn version() -> u64 {
 }
 
 pub fn entries() -> Vec<Entry> {
-    ENTRIES.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    ENTRIES.lock().unwrap_or_else(|e| e.into_inner()).clone().into()
 }
 
 /// Every line, as plain text.

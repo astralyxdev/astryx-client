@@ -7,14 +7,14 @@
 //!   app, and macOS' proxy settings point at it.
 
 use std::net::{IpAddr, ToSocketAddrs};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::engine::{self, Engine, Exit};
 use super::settings::CoreSettings;
 use super::helper::{self, Request};
 use super::link::Connection;
-use super::rules::RuleSet;
+use super::rules::{Routes, RuleSet};
 use super::system_proxy;
 use super::link::Protocol;
 use super::{link, mihomo, xcore, xcore_config};
@@ -43,7 +43,7 @@ impl Backend {
         }
     }
 
-    fn reload(&mut self, server: &Connection, rules: Option<&RuleSet>, settings: &CoreSettings) -> Result<(), String> {
+    fn reload(&mut self, server: &Connection, rules: Option<&Routes>, settings: &CoreSettings) -> Result<(), String> {
         match self {
             Backend::Local(engine) => engine.reload_with(server, rules, settings),
             Backend::Helper { client, .. } => client
@@ -73,11 +73,10 @@ impl Backend {
 struct Carrier {
     /// The server as the core sees it.
     core: Connection,
-    /// The settings the core gets (TUN: Xray's server names answered with
-    /// real addresses).
-    settings: CoreSettings,
+    /// Identity and transport settings for reuse across live rule edits.
+    source: Connection,
     /// Kept so Xray or mihomo runs as long as the carrier (stopped on drop).
-    _xray: Option<Sidecar>,
+    sidecar: Option<Sidecar>,
 }
 
 /// A helper process carrying the server for the core (held, not read:
@@ -116,32 +115,83 @@ impl Carrier {
         } else {
             return Ok(Carrier {
                 core: server.clone(),
-                settings: settings.clone(),
-                _xray: None,
+                source: server.clone(),
+                sidecar: None,
             });
         };
         let mut core = link::parse_link(&format!("socks://127.0.0.1:{port}#sidecar"))?;
         core.id = server.id.clone();
         core.name = server.name.clone();
-        let mut settings = settings.clone();
-        if interface.is_some() {
-            settings.fake_ip_filter.extend(xcore_config::server_hosts(server));
-        }
         Ok(Carrier {
             core,
-            settings,
-            _xray: Some(sidecar),
+            source: server.clone(),
+            sidecar: Some(sidecar),
         })
+    }
+}
+
+/// Keep the old carriers alive until a reload succeeds. Unchanged Xray and
+/// mihomo processes can serve the old and new configs on the same local ports.
+struct Routing {
+    main: Arc<Carrier>,
+    others: Vec<Arc<Carrier>>,
+    rules: Option<Routes>,
+    settings: CoreSettings,
+}
+
+impl Routing {
+    fn prepare(
+        server: &Connection,
+        rules: Option<&Routes>,
+        settings: &CoreSettings,
+        interface: Option<&str>,
+        previous: Option<&Self>,
+    ) -> Result<Self, String> {
+        let acquire = |source: &Connection| {
+            if let Some(old) = previous
+                && let Some(carrier) = std::iter::once(&old.main).chain(&old.others).find(|c| &c.source == source)
+            {
+                return Ok(carrier.clone());
+            }
+            Carrier::new(source, settings, interface).map(Arc::new)
+        };
+        // A provider can rotate a group's members without changing its ID.
+        let server = rules.and_then(|r| r.servers.iter().find(|s| s.id == server.id)).unwrap_or(server);
+        let main = acquire(server)?;
+        let mut others = Vec::new();
+        let mut rules = rules.cloned();
+        if let Some(routes) = &mut rules {
+            for target in &mut routes.servers {
+                if target.id == server.id {
+                    *target = main.core.clone();
+                    continue;
+                }
+                let carrier = acquire(target).map_err(|e| format!("Rule server “{}”: {e}", target.name))?;
+                *target = carrier.core.clone();
+                others.push(carrier);
+            }
+        }
+        let mut settings = settings.clone();
+        if interface.is_some() {
+            for carrier in std::iter::once(&main).chain(&others) {
+                if carrier.sidecar.is_some() {
+                    settings.fake_ip_filter.extend(xcore_config::server_hosts(&carrier.source));
+                }
+            }
+        }
+        Ok(Self { main, others, rules, settings })
+    }
+
+    fn reload(&self, backend: &mut Backend) -> Result<(), String> {
+        backend.reload(&self.main.core, self.rules.as_ref(), &self.settings)
     }
 }
 
 pub struct Session {
     backend: Backend,
     pub exit: Exit,
-    server: Connection,
-    rules: Option<RuleSet>,
     settings: CoreSettings,
-    carrier: Carrier,
+    routing: Routing,
     /// TUN: the physical interface Xray's connections leave through.
     interface: Option<String>,
 }
@@ -188,7 +238,7 @@ impl Session {
     /// set (with `as_admin`, macOS asks for an administrator's password).
     pub fn open(
         server: &Connection,
-        rules: Option<&RuleSet>,
+        rules: Option<&Routes>,
         as_admin: bool,
         tun: bool,
         settings: &CoreSettings,
@@ -202,7 +252,7 @@ impl Session {
                 server.name,
                 server.endpoint(),
                 server.protocol.label(),
-                rules.map(|r| r.name.as_str()).unwrap_or("Everything through the server"),
+                rules.map(|r| r.set.name.as_str()).unwrap_or("Everything through the server"),
                 if tun { "TUN" } else { "system proxy" }
             ),
         );
@@ -214,8 +264,8 @@ impl Session {
 
         // TUN captures everything else; Xray goes out the real interface.
         let interface = if tun { crate::platform::default_interface() } else { None };
-        let carrier = Carrier::new(server, settings, interface.as_deref()).map_err(fail)?;
-        let (core, core_settings) = (&carrier.core, &carrier.settings);
+        let routing = Routing::prepare(server, rules, settings, interface.as_deref(), None).map_err(fail)?;
+        let (core, core_settings, rules) = (&routing.main.core, &routing.settings, routing.rules.as_ref());
 
         let mut backend = if tun {
             let mut client = helper::Client::connect()
@@ -256,10 +306,8 @@ impl Session {
         Ok(Session {
             backend,
             exit,
-            server: server.clone(),
-            rules: rules.cloned(),
             settings: settings.clone(),
-            carrier,
+            routing,
             interface,
         })
     }
@@ -267,27 +315,28 @@ impl Session {
     /// Blocking: moves this session to another server and/or rules, live:
     /// same core and port. Only a verified rollback may keep the session
     /// after a failed reload: a control API error can be ambiguous.
-    pub fn switch(&mut self, server: &Connection, rules: Option<&RuleSet>) -> Result<(), SwitchError> {
+    pub fn switch(&mut self, server: &Connection, rules: Option<&Routes>) -> Result<(), SwitchError> {
         let _turn = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
-        let new_server = server.id != self.server.id;
+        let new_server = server.id != self.routing.main.source.id;
         log::info(
             "tunnel",
             format!(
                 "switching live to {} with rules “{}”",
                 server.name,
-                rules.map(|r| r.name.as_str()).unwrap_or("Everything through the server")
+                rules.map(|r| r.set.name.as_str()).unwrap_or("Everything through the server")
             ),
         );
         // Preparation can't affect the running backend.
-        let replacement = if new_server {
+        if new_server {
             resolve(server).map_err(SwitchError::Kept)?;
-            Some(Carrier::new(server, &self.settings, self.interface.as_deref()).map_err(SwitchError::Kept)?)
-        } else {
-            None
-        };
-        let carrier = replacement.as_ref().unwrap_or(&self.carrier);
-        let result = self.backend.reload(&carrier.core, rules, &carrier.settings).and_then(|()| {
-            if new_server {
+        }
+        let replacement = Routing::prepare(
+            server, rules, &self.settings, self.interface.as_deref(), Some(&self.routing),
+        ).map_err(SwitchError::Kept)?;
+        // A provider can change the active group's transport under the same ID.
+        let changed = !Arc::ptr_eq(&replacement.main, &self.routing.main);
+        let result = replacement.reload(&mut self.backend).and_then(|()| {
+            if changed {
                 check(self.backend.port())
                     .map(Some)
                     .map_err(|e| format!("{} didn't carry traffic: {e}", server.endpoint()))
@@ -296,24 +345,20 @@ impl Session {
             }
         });
         let exit = apply_or_restore(result, || {
-            self.backend.reload(&self.carrier.core, self.rules.as_ref(), &self.carrier.settings)?;
+            self.routing.reload(&mut self.backend)?;
             self.exit = check(self.backend.port())?;
             Ok(())
         })?;
         if let Some(exit) = exit {
             self.exit = exit;
         }
-        if let Some(carrier) = replacement {
-            self.carrier = carrier;
-            self.server = server.clone();
-        }
-        self.rules = rules.cloned();
+        self.routing = replacement;
         Ok(())
     }
 
     /// The rules the backend actually accepted, not the next requested set.
     pub fn rules(&self) -> Option<&RuleSet> {
-        self.rules.as_ref()
+        self.routing.rules.as_ref().map(|r| &r.set)
     }
 
     /// What the core was set up with.
@@ -414,6 +459,28 @@ mod tests {
     }
 
     #[test]
+    fn routing_reuses_carriers_across_switches_and_drops_unused_ones() {
+        let a = link::parse_link("socks://a.test:1080#A").unwrap();
+        let b = link::parse_link("socks://b.test:1080#B").unwrap();
+        let settings = CoreSettings::default();
+        let mut set = RuleSet::new("pins".into());
+        set.fallback = crate::proxy::rules::Action::Server(b.id.parse().unwrap());
+        let routes = Routes { set, servers: vec![b.clone()] };
+        let first = Routing::prepare(&a, Some(&routes), &settings, None, None).unwrap();
+        assert_eq!(first.others.len(), 1);
+        let next = Routing::prepare(&b, Some(&routes), &settings, None, Some(&first)).unwrap();
+        assert!(Arc::ptr_eq(&first.others[0], &next.main));
+        assert!(next.others.is_empty());
+        let mut changed = routes.clone();
+        changed.servers[0].uri = "socks://changed.test:1080#B".into();
+        let updated = Routing::prepare(&b, Some(&changed), &settings, None, Some(&next)).unwrap();
+        assert!(!Arc::ptr_eq(&next.main, &updated.main));
+        let cleared = Routing::prepare(&a, None, &settings, None, Some(&first)).unwrap();
+        assert!(Arc::ptr_eq(&first.main, &cleared.main));
+        assert!(cleared.others.is_empty());
+    }
+
+    #[test]
     fn switch_keeps_only_an_untouched_or_restored_session() {
         assert_eq!(apply_or_restore(Ok(7), || panic!("unexpected rollback")), Ok(7));
         let failed = || Err::<(), _>("new route failed".to_string());
@@ -438,8 +505,8 @@ mod tests {
         let server = fetched.connections.iter().find(|c| c.name.contains(&name)).unwrap();
         let settings = CoreSettings { port: Some(10892), ..Default::default() };
         let carrier = Carrier::new(server, &settings, None).unwrap();
-        let mut engine = Engine::start_with(&carrier.core, None, false, &carrier.settings).unwrap();
-        println!("READY {} xray={}", server.name, carrier._xray.as_ref().map(Sidecar::port).unwrap_or(0));
+        let mut engine = Engine::start_with(&carrier.core, None, false, &settings).unwrap();
+        println!("READY {} xray={}", server.name, carrier.sidecar.as_ref().map(Sidecar::port).unwrap_or(0));
         std::thread::sleep(std::time::Duration::from_secs(40));
         engine.stop();
     }
@@ -461,7 +528,7 @@ mod tests {
         for server in fetched.connections.iter().take(limit) {
             let started = Instant::now();
             let result = Carrier::new(server, &settings, None).and_then(|carrier| {
-                let mut engine = Engine::start_with(&carrier.core, None, false, &carrier.settings)?;
+                let mut engine = Engine::start_with(&carrier.core, None, false, &settings)?;
                 let exit = check(engine.port);
                 engine.stop();
                 drop(carrier);

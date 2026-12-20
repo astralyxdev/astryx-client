@@ -5,7 +5,8 @@
 //! by where their nodes sit; the first path that matches decides, and
 //! anything unmatched takes the set's fallback.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
@@ -18,24 +19,29 @@ pub const TRAFFIC: &str = "traffic";
 #[serde(rename_all = "lowercase")]
 pub enum Action {
     Proxy,
+    /// A stable library ID, never a provider name or share link.
+    Server(Uuid),
     Direct,
     Block,
 }
 
 impl Action {
-    pub const ALL: [Action; 3] = [Action::Proxy, Action::Direct, Action::Block];
+    pub const BUILT_IN: [Action; 3] = [Action::Proxy, Action::Direct, Action::Block];
 
     pub fn label(self) -> &'static str {
         match self {
             Action::Proxy => "Proxy",
+            Action::Server(_) => "Specific server",
             Action::Direct => "Direct",
             Action::Block => "Block",
         }
     }
 
-    fn target(self) -> &'static str {
+    fn target(self, names: &HashMap<Uuid, String>) -> &str {
         match self {
             Action::Proxy => PROXY,
+            // A deleted server must never fall through to Direct or the active proxy.
+            Action::Server(id) => names.get(&id).map(String::as_str).unwrap_or("REJECT"),
             Action::Direct => "DIRECT",
             Action::Block => "REJECT",
         }
@@ -144,7 +150,35 @@ pub struct RuleSet {
     rules: Vec<FlatRule>,
 }
 
+/// Session snapshot for the core and TUN helper. Only the rule set is saved.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Routes {
+    #[serde(flatten)]
+    pub set: RuleSet,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub servers: Vec<super::Connection>,
+}
+
 impl RuleSet {
+    pub fn has_server_actions(&self) -> bool {
+        matches!(self.fallback, Action::Server(_)) || self.graph.nodes.iter().any(|node| {
+            matches!(node.kind, NodeKind::Result { action: Action::Server(_) })
+        })
+    }
+
+    /// Disconnected nodes and unfinished paths must not start extra proxies.
+    pub fn server_ids(&self) -> HashSet<Uuid> {
+        let mut ids = HashSet::new();
+        let mut collect = |action| {
+            if let Action::Server(id) = action {
+                ids.insert(id);
+            }
+        };
+        self.graph.visit_paths(|_, action| collect(action));
+        collect(self.fallback);
+        ids
+    }
+
     pub fn new(name: String) -> RuleSet {
         let mut set = RuleSet {
             id: new_id(),
@@ -322,31 +356,36 @@ impl Graph {
         }
     }
 
-    /// The core's rule lines, one per path, in the order they're tried.
-    pub fn compile(&self) -> Vec<String> {
-        let mut lines = Vec::new();
-        let mut path = Vec::new();
-        self.walk(TRAFFIC, &mut path, &mut lines);
-        lines
+    /// A drag only needs to reload the core if it changes path priority.
+    pub fn path_order(&self) -> Vec<(Vec<String>, Action)> {
+        let mut order = Vec::new();
+        self.visit_paths(|path, action| order.push((path.iter().map(|n| n.id.clone()).collect(), action)));
+        order
     }
 
-    fn walk<'a>(&'a self, id: &str, path: &mut Vec<&'a Node>, lines: &mut Vec<String>) {
+    pub fn path_count(&self) -> usize {
+        let mut count = 0;
+        self.visit_paths(|_, _| count += 1);
+        count
+    }
+
+    fn visit_paths(&self, mut visit: impl FnMut(&[&Node], Action)) {
+        self.walk(TRAFFIC, &mut Vec::new(), &mut visit);
+    }
+
+    fn walk<'a>(&'a self, id: &str, path: &mut Vec<&'a Node>, visit: &mut impl FnMut(&[&Node], Action)) {
         for edge in self.outputs(id) {
             let Some(next) = self.node(&edge.to) else {
                 continue;
             };
             match &next.kind {
-                NodeKind::Result { action } => {
-                    if let Some(line) = rule_line(path, *action) {
-                        lines.push(line);
-                    }
-                }
+                NodeKind::Result { action } => visit(path, *action),
                 NodeKind::Condition { values, .. } if !values.is_empty() => {
                     if path.iter().any(|n| n.id == next.id) {
                         continue;
                     }
                     path.push(next);
-                    self.walk(&next.id, path, lines);
+                    self.walk(&next.id, path, visit);
                     path.pop();
                 }
                 _ => {}
@@ -357,8 +396,7 @@ impl Graph {
 
 /// One path as a rule line: a plain rule for a single value, AND / OR /
 /// NOT otherwise; no conditions at all means "everything".
-fn rule_line(conditions: &[&Node], action: Action) -> Option<String> {
-    let target = action.target();
+fn rule_line(conditions: &[&Node], target: &str) -> Option<String> {
     let expressions: Vec<String> = conditions.iter().filter_map(|n| expression(n)).collect();
     match expressions.as_slice() {
         [] => Some(format!("MATCH,{target}")),
@@ -503,13 +541,23 @@ const LOCAL: &[&str] = &[
 ];
 
 /// The core's rule lines for a set; without one, everything is proxied.
-pub fn core_rules(set: Option<&RuleSet>) -> Vec<String> {
-    let mut lines: Vec<String> = LOCAL.iter().map(|l| l.to_string()).collect();
+pub fn core_rules(set: Option<&RuleSet>, names: &HashMap<Uuid, String>, mut lines: Vec<String>) -> Vec<String> {
+    // The LAN override already supplies most of these. Keep the first match
+    // and leave all user paths in their original order.
+    for &local in LOCAL {
+        if !lines.iter().any(|line| line == local) {
+            lines.push(local.into());
+        }
+    }
     if let Some(set) = set {
-        lines.extend(set.graph.compile());
+        set.graph.visit_paths(|path, action| {
+            if let Some(line) = rule_line(path, action.target(names)) {
+                lines.push(line);
+            }
+        });
     }
     let fallback = set.map(|s| s.fallback).unwrap_or(Action::Proxy);
-    lines.push(format!("MATCH,{}", fallback.target()));
+    lines.push(format!("MATCH,{}", fallback.target(names)));
     lines
 }
 
@@ -561,7 +609,7 @@ mod tests {
         assert!(g.connect(&proxy, &google).is_err(), "results end paths");
         assert!(g.connect(&video, &google).is_err(), "no loops");
 
-        let lines = core_rules(Some(&set));
+        let lines = core_rules(Some(&set), &HashMap::new(), Vec::new());
         let user: Vec<&str> = lines[LOCAL.len()..].iter().map(String::as_str).collect();
         assert_eq!(
             user,
@@ -584,7 +632,7 @@ mod tests {
         )
         .unwrap();
         set.upgrade();
-        let lines = core_rules(Some(&set));
+        let lines = core_rules(Some(&set), &HashMap::new(), Vec::new());
         assert_eq!(
             &lines[LOCAL.len()..],
             ["DOMAIN,a.com,PROXY", "IP-CIDR,8.8.8.8/32,DIRECT,no-resolve", "MATCH,DIRECT"]
@@ -610,7 +658,7 @@ mod tests {
         let config = serde_json::json!({
             "mixed-port": 0,
             "proxies": [{"name": PROXY, "type": "socks5", "server": "127.0.0.1", "port": 1}],
-            "rules": core_rules(Some(&set)),
+            "rules": core_rules(Some(&set), &HashMap::new(), Vec::new()),
         });
         clash_lib::Config::Str(config.to_string()).try_parse().expect("the core parses every line");
     }

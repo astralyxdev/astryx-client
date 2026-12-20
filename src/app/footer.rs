@@ -174,6 +174,20 @@ impl AstryxApp {
         self.open_session(server, false, cx);
     }
 
+    /// Reapply pins when a subscription changes transport or loses a server.
+    /// A refresh that only reorders or updates unrelated servers stays live.
+    pub(super) fn edit_servers(&mut self, edit: impl FnOnce(&mut crate::proxy::store::Store), cx: &mut Context<Self>) {
+        let before = self.store.active_rule_set()
+            .filter(|set| self.tunnel.status.is_active() && set.has_server_actions())
+            .map(|set| self.store.rule_servers(set));
+        edit(&mut self.store);
+        if let (Some(before), Some(set)) = (before, self.store.active_rule_set())
+            && before != self.store.rule_servers(set)
+        {
+            self.reconnect(cx);
+        }
+    }
+
     /// Restarts the connection (same server), e.g. when its rules change.
     pub(super) fn reconnect(&mut self, cx: &mut Context<Self>) {
         if !self.tunnel.status.is_active() {
@@ -205,7 +219,7 @@ impl AstryxApp {
             Status::Connected(since) => Some(since),
             _ => None,
         });
-        let rules = self.store.active_rule_set().cloned();
+        let rules = self.store.active_routes();
         self.tunnel.rules_pending = false;
         self.tunnel.progress = match &fallback {
             _ if restart => format!("Reconnecting to {}", server.name),

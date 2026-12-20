@@ -5,7 +5,6 @@
 //! and the rules and hands the server's traffic to mihomo's local port.
 
 use std::io::{BufRead, BufReader, Read};
-use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
@@ -181,29 +180,21 @@ impl Process {
         }
         let mut process = Process { port, child };
         let started = Instant::now();
-        let address = SocketAddr::from(([127, 0, 0, 1], port));
-        loop {
-            if TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok() {
-                log::info(
-                    "mihomo",
-                    format!(
-                        "running AmneziaWG to {} on 127.0.0.1:{port} after {} ms{}",
-                        server.endpoint(),
-                        started.elapsed().as_millis(),
-                        interface.map(|i| format!(", bound to {i}")).unwrap_or_default()
-                    ),
-                );
-                return Ok(process);
-            }
-            if let Ok(Some(status)) = process.child.try_wait() {
-                return Err(format!("mihomo stopped while starting ({status}); see the logs"));
-            }
-            if started.elapsed() > START_TIMEOUT {
-                process.stop();
-                return Err("mihomo didn't start in time".into());
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        super::engine::wait_for_port(port, START_TIMEOUT, "mihomo didn't start in time", || {
+            process.child.try_wait().ok().flatten().map(|status| {
+                format!("mihomo stopped while starting ({status}), see the logs")
+            })
+        })?;
+        log::info(
+            "mihomo",
+            format!(
+                "running AmneziaWG to {} on 127.0.0.1:{port} after {} ms{}",
+                server.endpoint(),
+                started.elapsed().as_millis(),
+                interface.map(|i| format!(", bound to {i}")).unwrap_or_default()
+            ),
+        );
+        Ok(process)
     }
 
     pub fn stop(&mut self) {

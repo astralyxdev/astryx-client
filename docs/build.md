@@ -102,6 +102,15 @@ separately. They mock VPS operations.
 python3 -B -m unittest discover -s src/admin -p 'test_*.py'
 ```
 
+To measure the HTTP bridge, run the loopback benchmark separately. It transfers
+128 MiB in each direction per round through a local mock proxy, discards a warm-up
+round and prints nine samples. Compare the median for each direction on the same
+machine. The numbers measure the relay on your computer, independent of your ISP.
+
+```sh
+cargo test --locked -p astryx proxy::http_bridge::tests::loopback_throughput -- --exact --ignored --nocapture
+```
+
 ## Source map
 
 | Area | Start here |

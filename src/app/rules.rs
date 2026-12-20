@@ -10,6 +10,7 @@ use gpui::{
 use super::canvas::{action_color, is_traffic, match_icon, node_label, node_summary};
 use super::menu::{self, MenuEntry};
 use super::rename::Renaming;
+use super::rule_server::Pick;
 use super::{AstryxApp, Source, layout};
 use crate::apps::{self, InstalledApp};
 use crate::log;
@@ -30,6 +31,8 @@ pub struct RulesEditor {
     pub apps: Vec<InstalledApp>,
     /// The app dropdown is open (its search field is `value`).
     pub picker_open: bool,
+    pub(super) server_picker: Option<Pick>,
+    pub(super) server_search: Entity<TextInput>,
 }
 
 impl RulesEditor {
@@ -72,7 +75,18 @@ impl RulesEditor {
         })
         .detach();
 
+        let server_search = cx.new(|cx| TextInput::new("Search servers, subscriptions or protocols", cx).search());
+        cx.subscribe_in(&server_search, window, |this, input, event: &InputEvent, window, cx| match event {
+            InputEvent::Changed => cx.notify(),
+            InputEvent::Submit => this.pick_first_server(window, cx),
+            InputEvent::Cancel => this.close_rule_picker(window, cx),
+            InputEvent::ContextMenu(position) => this.input_menu(input.clone(), *position, cx),
+        })
+        .detach();
+
         RulesEditor {
+            server_search,
+            server_picker: None,
             name,
             node_name,
             value,
@@ -111,6 +125,7 @@ impl AstryxApp {
             self.canvas.reset();
         }
         self.source = Source::Rules(id);
+        self.rules_editor.server_picker = None;
         self.rules_editor.error = None;
         self.rules_editor.name.update(cx, |input, cx| input.set_text(&name, cx));
         self.rules_editor.value.update(cx, |input, cx| input.clear(cx));
@@ -421,7 +436,7 @@ impl AstryxApp {
         let active = self.displayed_rule_id() == Some(set.id.as_str());
         let id = set.id.clone();
         let delete_id = set.id.clone();
-        let paths = set.graph.compile().len();
+        let paths = set.graph.path_count();
 
         let summary = match paths {
             0 => "Connect a condition to a result to create a route.".to_owned(),
@@ -481,7 +496,7 @@ impl AstryxApp {
                     .border_1()
                     .border_color(color(theme::BORDER))
                     .text_size(px(12.5))
-                    .child(node_summary(node)),
+                    .child(node_summary(node, self)),
             )
         };
         Some(
@@ -557,6 +572,7 @@ impl AstryxApp {
                             .collect(),
                     ))
                     .into_any_element(),
+                self.server_choice(id.clone(), set.fallback, cx),
                 note("Every connection starts here and follows the wires. Branches are tried top to bottom (the numbers on the wires); the first path whose conditions all match decides. Traffic that matches no path goes to “Everything else”.")
                     .into_any_element(),
             ],
@@ -688,7 +704,7 @@ impl AstryxApp {
                 let current = *action;
                 vec![
                     field("Send matching traffic")
-                        .child(div().flex().flex_wrap().gap(px(4.)).children(Action::ALL.into_iter().map(|option| {
+                        .child(div().flex().flex_wrap().gap(px(4.)).children(Action::BUILT_IN.into_iter().map(|option| {
                             let target = id.clone();
                             chip(
                                 SharedString::from(format!("action-{}", option.label())),
@@ -704,10 +720,11 @@ impl AstryxApp {
                             )
                         })))
                         .into_any_element(),
+                    self.server_choice(id.clone(), current, cx),
                     note(&match incoming {
                         0 => "Nothing leads here yet. Drag a wire from a condition's ● onto it.".to_string(),
                         1 => "1 wire leads here.".to_string(),
-                        n => format!("{n} wires lead here."),
+                        n => format!("Changing this destination affects all {n} incoming wires."),
                     })
                     .into_any_element(),
                 ]

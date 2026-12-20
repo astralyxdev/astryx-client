@@ -20,6 +20,8 @@ use crate::log;
 
 /// Longest proxy response header accepted.
 const MAX_RESPONSE: usize = 16 * 1024;
+/// One buffer per direction. Larger reads amortize socket calls on bulk transfers.
+const RELAY_BUFFER: usize = 32 * 1024;
 
 pub struct Bridge {
     pub port: u16,
@@ -27,9 +29,11 @@ pub struct Bridge {
     thread: Option<JoinHandle<()>>,
 }
 
-impl Bridge {
-    pub fn stop(mut self) {
-        self.stop.take().map(|stop| stop.send(()));
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
         if let Some(thread) = self.thread.take() {
             thread.join().ok();
         }
@@ -174,19 +178,23 @@ where
     request.push_str("\r\n");
     upstream.write_all(request.as_bytes()).await?;
 
-    let mut response = Vec::new();
+    let mut response = Vec::with_capacity(2048);
+    let mut chunk = [0u8; 2048];
     let end = loop {
-        let mut chunk = [0u8; 2048];
         let read = upstream.read(&mut chunk).await?;
         if read == 0 {
             reply(&mut client, 1).await?;
             return Err(invalid("the proxy closed the connection"));
         }
+        // Only a delimiter crossing the read boundary needs another look.
+        let start = response.len().saturating_sub(3);
         response.extend_from_slice(&chunk[..read]);
-        if let Some(end) = response.windows(4).position(|w| w == b"\r\n\r\n") {
-            break end + 4;
+        if let Some(offset) = response[start..].windows(4).position(|w| w == b"\r\n\r\n")
+            && start + offset + 4 <= MAX_RESPONSE
+        {
+            break start + offset + 4;
         }
-        if response.len() > MAX_RESPONSE {
+        if response.len() >= MAX_RESPONSE {
             reply(&mut client, 1).await?;
             return Err(invalid("the proxy's response is too long"));
         }
@@ -206,10 +214,13 @@ where
     if end < response.len() {
         client.write_all(&response[end..]).await?;
     }
-    tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
+    tokio::io::copy_bidirectional_with_sizes(&mut client, &mut upstream, RELAY_BUFFER, RELAY_BUFFER).await?;
     Ok(())
 }
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_string())
 }
+
+#[cfg(test)]
+mod tests;
