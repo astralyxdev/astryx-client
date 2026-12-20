@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="320" viewBox="0 0 900 320" role="img" aria-labelledby="title desc">
+  <title id="title">Two routes and a direct fallback</title>
+  <desc id="desc">The first route blocks stats.example.com. The second proxies example.com and its subdomains. All other sites connect directly.</desc>
+  <defs>
+    <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="6" r="1.25" fill="#303336"/>
+    </pattern>
+  </defs>
+  <rect width="900" height="320" rx="18" fill="#08090a"/>
+  <rect width="900" height="320" rx="18" fill="url(#grid)"/>
+  <g fill="#141619" stroke="#42464b" stroke-width="1.5">
+    <rect x="30" y="100" width="200" height="120" rx="14"/>
+    <rect x="342" y="38" width="306" height="100" rx="14"/>
+    <rect x="342" y="182" width="306" height="100" rx="14"/>
+    <rect x="720" y="54" width="150" height="68" rx="14" fill="#291514" stroke="#ab4b43"/>
+    <rect x="720" y="198" width="150" height="68" rx="14" fill="#11240b" stroke="#4aa71b"/>
+  </g>
+  <g fill="none" stroke="#a8afb7" stroke-width="3">
+    <path d="M230 160 C295 160 273 88 342 88 M230 160 C295 160 273 232 342 232"/>
+    <path d="M648 88H720" stroke="#ff8377"/>
+    <path d="M648 232H720" stroke="#81ff33"/>
+  </g>
+  <g fill="#c7cdd3" stroke="#08090a" stroke-width="3">
+    <circle cx="230" cy="160" r="7"/>
+    <circle cx="342" cy="88" r="7"/>
+    <circle cx="342" cy="232" r="7"/>
+    <circle cx="648" cy="88" r="7" fill="#ff8377"/>
+    <circle cx="720" cy="88" r="7" fill="#ff8377"/>
+    <circle cx="648" cy="232" r="7" fill="#81ff33"/>
+    <circle cx="720" cy="232" r="7" fill="#81ff33"/>
+    <circle cx="286" cy="124" r="16"/>
+    <circle cx="286" cy="196" r="16"/>
+  </g>
+  <g font-family="Arial, Helvetica, sans-serif" font-weight="bold" font-size="23" fill="#f3f5f7">
+    <path d="M50 135h7l5-12 8 23 5-11h7" fill="none" stroke="#81ff33" stroke-width="3" stroke-linejoin="round"/>
+    <text x="92" y="143">Traffic</text>
+    <text x="51" y="175" font-size="18" font-weight="normal" fill="#bbc3cc">Everything else</text>
+    <text x="51" y="200" font-size="20">Direct</text>
+    <g text-anchor="middle" fill="#111" font-size="17">
+      <text x="286" y="130">1</text>
+      <text x="286" y="202">2</text>
+    </g>
+    <text x="364" y="79">Exact domain</text>
+    <text x="364" y="223">Domain + subdomains</text>
+    <g font-family="Menlo, Consolas, monospace" font-size="20" font-weight="normal" fill="#cdd4db">
+      <text x="364" y="112">stats.example.com</text>
+      <text x="364" y="256">example.com</text>
+    </g>
+    <text x="795" y="96" text-anchor="middle" fill="#ff9388">Block</text>
+    <text x="795" y="240" text-anchor="middle" fill="#81ff33">Proxy</text>
+  </g>
+</svg>

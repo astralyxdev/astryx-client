@@ -1,109 +1,129 @@
-# Managing servers in Astryx
+![Servers](banners/servers.webp)
 
-Click the **Astryx logo** to open Welcome. **Recent connections** shows
-the last three distinct servers you connected to successfully. Click a
-recent server to reconnect. **Clear** removes only that history.
+<p align="center">
+  <a href="../README.md">Astryx</a> · <a href="connect.md">Connect</a> · <a href="routing.md">Routing</a> · <strong>Servers</strong> · <a href="build.md">Build</a>
+</p>
 
-**All my servers** includes manual entries and subscriptions. Search by
-name, address or protocol. Choose list or grid beside search. Use the
-star to keep a favourite or the three dots for more actions.
+# Run Xray on your own VPS
 
-In **Settings → Appearance**, choose an accent and a separate app icon.
-The selected icon appears in the Dock on macOS or the app window on
-Windows while Astryx runs. The packaged icon stays green.
+Astryx can install and manage one Xray service with VLESS and REALITY on a Linux VPS
+you administer. You supply the VPS and control its firewall. Astryx opens SSH only
+when you request a server operation. Subscriptions and background refreshes never initiate SSH.
+
+[Requirements](#create-a-server) · [Verify the host](#verify-the-host) · [Install Xray](#install-xray) · [Recover a client](#managing-and-recovering)
 
 ## Add an existing server
 
-- Select **Add existing** to paste a provider subscription, share link or
-  key, or open a WireGuard, AmneziaWG or Xray client file.
-- Choose **Manual entry** for SOCKS5, HTTP, HTTPS, or TCP with TLS for
-  VLESS and Trojan. Use a share link or Xray client file for REALITY.
-- For an existing Astryx installation, choose **Manage servers** in the
-  sidebar, fill in SSH details, then **Check SSH**. Select **Import client**
-  to recover the connection. Other installations can be used through
-  their client settings. Astryx leaves their services alone.
+- **Already have a link, key or file?** [Import the client settings](connect.md#pick-an-import-method).
+  This works with other installations and leaves their services alone.
+- **Already installed Xray with Astryx?** Open **Manage servers** and choose
+  [Import client](#managing-and-recovering) after checking SSH.
 
 ## Create a server
 
-Choose **Create server** on Welcome, above **All servers** or in
-**Manage servers**.
+Choose **Create server** on Welcome, above **All servers** or in **Manage servers**.
+Check these requirements first.
 
-Astryx sets up one Xray VLESS / REALITY service on an existing Linux VPS you
-administer. You arrange the VPS and firewall access with your provider. The
-SSH address must be the public client endpoint. Subscriptions, server cards
-and background refreshes never initiate SSH.
+| Component | Requirements |
+| --- | --- |
+| VPS | Ubuntu 22.04+ or Debian 12+ on x86-64 or arm64, systemd, Python 3 and trusted CA certificates |
+| Address | A public hostname or IP address that clients can reach. Astryx uses the SSH host as the client endpoint. |
+| Account | Root or an account with non-interactive sudo for installation and service changes |
+| Computer | System OpenSSH client and a private key or an unlocked SSH agent |
 
-### 1. SSH access
+### SSH access
 
-Use Ubuntu 22.04+ or Debian 12+ on x86-64 or arm64, with systemd, Python 3 and
-trusted CA certificates. You need the system OpenSSH client on your computer.
+![Create server in Astryx, showing the SSH host, user, port and optional private key fields](screenshots/ssh.png)
 
-1. Enter the hostname or IP address, SSH username and port. Installation
-   and service changes need root or an account with non-interactive sudo.
-2. Use **Choose file** to select a local SSH private key or leave the field
-   empty for default keys or an unlocked agent. SSH aliases, jump hosts and
-   password prompts are unsupported. Never paste passwords or private keys.
-3. **Save host** optionally remembers the address, username, SSH port and
-   local key path on this device. Click a saved address to fill in its details.
-4. Choose **Check SSH**. It checks the operating system and reads systemd
-   status without requesting sudo or installing anything.
+1. Enter the hostname or IP address, SSH username and port.
+2. Select a local private key with **Choose file**, or leave the field empty to use
+   default keys or an unlocked agent. SSH aliases, jump hosts and password prompts
+   are unsupported. Never paste passwords or private keys.
+3. Optionally select **Save host** to remember the address, username, SSH port and
+   local key path on this device. Choose a saved host to fill in those fields later.
+4. Choose **Check SSH**. Astryx reads the operating system and systemd status
+   without requesting sudo or installing anything.
 
-Astryx uses strict OpenSSH host key checks. For an unknown ED25519 host it
-can show a SHA256 fingerprint in the app. Compare it with the fingerprint
-in your provider’s trusted console. Choose **Fingerprints match** only if
-they are identical. Astryx then saves that public key under
-`~/.ssh/astryx/` for this host and port and retries the check. It leaves
-your regular OpenSSH known hosts files unchanged.
+### Verify the host
 
-If Astryx cannot identify a first connection, verify the host in system
-OpenSSH before retrying. For example, use
-`ssh -F none -p 22 username@host.example` and compare the fingerprint with
-the provider’s console before accepting. A changed host key blocks setup.
-Investigate the change with your provider before updating trust.
+> [!WARNING]
+> Compare the ED25519 SHA256 fingerprint in Astryx with the fingerprint in your
+> provider’s trusted console. Choose **Fingerprints match** only if they agree.
+> A changed host key blocks setup. Investigate it with your provider before updating trust.
 
-### 2. Configure Xray
+On a first connection, Astryx can save the verified public key for that host and
+port in `~/.ssh/astryx/` and retry. Your regular OpenSSH known hosts files stay unchanged.
 
-On a new host, choose a free TCP port and a TLS 1.3 target domain (SNI)
-reachable from the VPS on port 443. Use a domain different from the public
-endpoint, without a scheme, port or path. Select **Review setup**.
+<details>
+<summary><strong>If Astryx cannot identify the host on first contact</strong></summary>
 
-If Astryx finds its own service, the management controls open instead.
-Conflicting installations block changes.
+Use the system OpenSSH client. Replace the sample port, user and host with yours.
 
-### 3. Review and connect
+```sh
+ssh -F none -p 22 username@host.example
+```
 
-Verify the SSH destination, Xray version, public port and target. Choose
-**Install Xray** to begin. The VPS checks the port and TLS certificate,
-downloads the pinned release from GitHub, compares the published SHA-256,
-generates keys on the VPS, tests the config and enables
-`astryx-xray.service` at boot. It uses a systemd dynamic user. Private
-server keys stay on the VPS. On startup failure the installer attempts to
-remove only its newly created files and unit.
+Compare the fingerprint with the provider’s console before accepting it. Then retry **Check SSH**.
 
-Allow the selected inbound TCP port in the VPS firewall and any cloud
-firewall. Astryx leaves firewall rules, SSH settings and DNS records alone.
-A running service confirms local startup only.
+</details>
 
-Select **Connect** on the result screen or beside the server in **Manual**.
-Astryx saves the client UUID and connection details in
-[`profiles.json`](../README.md#first-connection) in plain text. Keep that file private.
+### Install Xray
+
+If Astryx detects its own service, the management controls open. A conflicting
+installation blocks changes. On a new host, complete **Configure Xray**.
+
+1. Choose a free **Public TCP port** different from the SSH port.
+2. For **Target domain (SNI)**, enter a domain that supports TLS 1.3 and is reachable
+   from the VPS on port 443. Use a different domain from the public endpoint.
+   Omit the scheme, port and path.
+3. Choose **Review setup**. Verify the SSH destination, Xray version, public port
+   and TLS target, then choose **Install Xray**.
+4. Allow the chosen inbound TCP port in both the VPS firewall and any cloud firewall.
+   Astryx leaves firewall rules, SSH settings and DNS records unchanged.
+5. Choose **Connect** on the result screen or beside the server in **Manual**.
+   A running service confirms local startup. Connecting tests access from your computer.
+
+<details>
+<summary><strong>What changes on the VPS?</strong></summary>
+
+The installer checks the port and TLS certificate, downloads the pinned Xray release
+from GitHub, compares its published SHA-256, generates keys on the VPS and tests
+the configuration. It enables `astryx-xray.service` at boot using a systemd dynamic
+user. If startup fails, the installer tries to remove only the files and unit it created.
+
+Private server keys stay on the VPS. Astryx saves the client UUID and connection
+details in [`profiles.json`](connect.md#local-data) in plain text. Keep this file private.
+
+</details>
 
 ## Managing and recovering
 
-- **Check SSH** refreshes status. **Stop** disconnects clients and leaves
-  startup at boot enabled. **Restart** briefly interrupts traffic.
-- After an SSH timeout, check again before retrying. **Import client**
-  recovers an existing managed connection without rotating its credentials.
-- **Change host** returns to the SSH fields. **Forget** removes the saved
-  SSH destination from this device. The host key, service and Manual
-  connection remain in place.
-- If cleanup is incomplete, inspect `/opt/astryx-xray`,
-  `/etc/systemd/system/astryx-xray.service` and the systemd journal on the
-  VPS. Do not share config files, keys or credentials.
+Open **Manage servers**, enter the SSH details or select a saved host, then choose **Check SSH**.
+
+| Action | Effect |
+| --- | --- |
+| **Check SSH** | Refreshes service status. After a timeout, check again before retrying a change. |
+| **Import client** | Recovers the managed connection under **Manual** without rotating credentials. |
+| **Stop** | Disconnects clients. The service remains enabled at boot. |
+| **Start** or **Restart** | Starts the service. Restarting briefly interrupts connected clients. |
+| **Change host** | Returns to the SSH fields. |
+| **Forget** | Removes the saved SSH destination from this device. The host key, service and Manual connection remain. |
+
+If automatic cleanup is incomplete, inspect `/opt/astryx-xray`,
+`/etc/systemd/system/astryx-xray.service` and the systemd journal on the VPS.
+Keep config files, keys and credentials private.
 
 ## Offline checks
 
-- `cargo test --frozen -p astryx admin::`
-- `python3 -B -m unittest discover -s src/admin -p 'test_*.py'` (Unix)
+With the Rust dependencies cached, run the [server tests](build.md#run-the-tests)
+using fixtures and mocks. These commands do not contact a VPS.
 
-These checks use fixtures and mocks without contacting a VPS.
+```sh
+cargo test --frozen -p astryx admin::
+# Unix
+python3 -B -m unittest discover -s src/admin -p 'test_*.py'
+```
+
+---
+
+[← Routing](routing.md) · [Build Astryx →](build.md)
